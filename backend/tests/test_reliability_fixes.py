@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app import main, manage
 from app.api import deps
-from app.api.routers import operations, proof_runs
+from app.api.routers import cases, operations, proof_runs
 from app.auth import Principal, resolve_principal
 from app.channels import ChannelGateway, DeliveryResult
 from app.config import Settings
@@ -325,6 +325,30 @@ def test_minutes_ago_is_computed_from_the_last_customer_message(database):
     assert 89 <= ticket["minutesAgo"] <= 91
     ingest(database, "event-2", references=["event-1"])
     assert database.support_ticket(case["case_id"])["minutesAgo"] == 0
+
+
+def test_demo_restart_refreshes_inbox_without_duplicating_audits(database):
+    seed_demo_data(database)
+    stale = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    with database.connect() as connection:
+        connection.execute("UPDATE support_ticket SET last_message_at = ?", (stale,))
+    seed_demo_data(database)
+
+    tickets = cases.cases(MANAGER)["items"]
+    assert any(ticket.get("lifecycle", {}).get("assigned_to") for ticket in tickets)
+    assert all(ticket["createdAt"] and ticket["lastMessageAt"] for ticket in tickets)
+    assert max(ticket["minutesAgo"] for ticket in tickets) < 24 * 60
+    audits = database.audits(100)
+    assert len(tickets) == 18
+    assert len([item for item in audits if item["event_type"] == "triage"]) == 18
+    assert len([item for item in audits if item["event_type"] == "human_approved"]) == 5
+    assert len([item for item in audits if item["event_type"] == "human_escalated"]) == 4
+    assert len([item for item in audits if item["event_type"] == "human_routed"]) == 3
+    assert {ticket["route"] for ticket in tickets} >= {"Transfers", "Fraud", "Logistics", "Billing"}
+    assert min(ticket["confidence"] for ticket in tickets) == 0.70
+    assert max(ticket["confidence"] for ticket in tickets) == 0.99
+    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2401")["status"] == "Approved"
+    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2403")["status"] == "Assigned"
 
 
 # 9. Multi-tenancy ----------------------------------------------------------------

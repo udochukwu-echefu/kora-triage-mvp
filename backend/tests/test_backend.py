@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -328,34 +327,6 @@ def test_case_actions_reject_a_different_customer(tmp_path: Path, monkeypatch) -
     with pytest.raises(HTTPException) as error:
         deps.validated_case("KOR-BOUND", "CUS-WRONG")
     assert error.value.status_code == 409
-
-
-def test_demo_restart_refreshes_inbox_without_duplicating_audits(tmp_path: Path, monkeypatch) -> None:
-    database = Database(tmp_path / "kora.db")
-    database.initialize()
-    monkeypatch.setattr(deps, "database", database)
-    seed_demo_data(database)
-    stale = (datetime.now(UTC) - timedelta(days=30)).isoformat()
-    with database.connect() as connection:
-        connection.execute("UPDATE support_ticket SET last_message_at = ?", (stale,))
-    seed_demo_data(database)
-
-    manager = Principal("tenant-demo", "manager", "Test Manager", "support_manager")
-    tickets = cases.cases(manager)["items"]
-    assert any(ticket.get("lifecycle", {}).get("assigned_to") for ticket in tickets)
-    assert all(ticket["createdAt"] and ticket["lastMessageAt"] for ticket in tickets)
-    assert max(ticket["minutesAgo"] for ticket in tickets) < 24 * 60
-    audits = database.audits(100)
-    assert len(tickets) == 18
-    assert len([item for item in audits if item["event_type"] == "triage"]) == 18
-    assert len([item for item in audits if item["event_type"] == "human_approved"]) == 5
-    assert len([item for item in audits if item["event_type"] == "human_escalated"]) == 4
-    assert len([item for item in audits if item["event_type"] == "human_routed"]) == 3
-    assert {ticket["route"] for ticket in tickets} >= {"Transfers", "Fraud", "Logistics", "Billing"}
-    assert min(ticket["confidence"] for ticket in tickets) == 0.70
-    assert max(ticket["confidence"] for ticket in tickets) == 0.99
-    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2401")["status"] == "Approved"
-    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2403")["status"] == "Assigned"
 
 
 def test_ticket_updates_and_automation_settings_persist(tmp_path: Path) -> None:
