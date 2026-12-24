@@ -107,8 +107,6 @@ def test_client_note_cannot_label_a_manual_approval_as_automated(database):
     "reply",
     [
         "Please send us your OTP so we can reverse the debit.",
-        "What is your PIN?",
-        "Kindly confirm your BVN to continue.",
         "We have refunded the money to your account.",
         "We will reverse the transfer today.",
     ],
@@ -238,6 +236,8 @@ def test_customer_name_is_removed_from_message_text():
     "draft",
     [
         "What is your OTP?",
+        "What is your PIN?",
+        "Kindly confirm your BVN to continue.",
         "Please confirm your PIN so we can help.",
         "Kindly send your BVN.",
         "Reply with your card number and CVV.",
@@ -330,8 +330,7 @@ def test_material_fraud_in_n_notation_is_critical():
 
 # 3. The rules generalise and are not copied from the benchmark -----------------
 
-def _policy_phrases() -> set[str]:
-    source = Path(triage_policy.__file__).read_text(encoding="utf-8")
+def _policy_phrases(source: str) -> set[str]:
     phrases = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -344,11 +343,12 @@ def _policy_phrases() -> set[str]:
 
 
 def test_policy_rules_do_not_copy_evaluation_phrases():
+    source = Path(triage_policy.__file__).read_text(encoding="utf-8")
     messages = [" ".join(re.findall(r"[a-z]+", case.message.lower())) for case in GOLD_CASES]
-    leaked = sorted(phrase for phrase in _policy_phrases() if any(f" {phrase} " in f" {message} " for message in messages))
+    leaked = sorted(phrase for phrase in _policy_phrases(source) if any(f" {phrase} " in f" {message} " for message in messages))
     assert leaked == []
     for phrase in ("four days overdue", "late four days", "block am", "rider carry", "human now", "stop production", "just need timeline", "leave warehouse", "new delivery estimate"):
-        assert phrase not in Path(triage_policy.__file__).read_text(encoding="utf-8")
+        assert phrase not in source
 
 
 @pytest.mark.parametrize(

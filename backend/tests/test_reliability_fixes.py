@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app import main, manage
 from app.api import deps
-from app.api.routers import cases, operations, proof_runs
+from app.api.routers import operations, proof_runs
 from app.auth import Principal, resolve_principal
 from app.channels import ChannelGateway, DeliveryResult
 from app.config import Settings
@@ -327,23 +327,6 @@ def test_minutes_ago_is_computed_from_the_last_customer_message(database):
     assert database.support_ticket(case["case_id"])["minutesAgo"] == 0
 
 
-def test_seed_reanchors_demo_ages_on_every_start(database):
-    seed_demo_data(database)
-    stale = (datetime.now(UTC) - timedelta(days=30)).isoformat()
-    with database.connect() as connection:
-        connection.execute("UPDATE support_ticket SET last_message_at = ?", (stale,))
-    seed_demo_data(database)
-    ages = {ticket["id"]: ticket["minutesAgo"] for ticket in database.support_tickets()}
-    assert max(ages.values()) < 24 * 60
-
-
-def test_cases_include_lifecycle_in_one_query(database):
-    seed_demo_data(database)
-    items = cases.cases(MANAGER)["items"]
-    assert any(item.get("lifecycle", {}).get("assigned_to") for item in items)
-    assert all("createdAt" in item and "lastMessageAt" in item for item in items)
-
-
 # 9. Multi-tenancy ----------------------------------------------------------------
 
 def _ticket(case_id: str, message: str) -> dict:
@@ -470,7 +453,7 @@ async def test_proof_mode_simulates_automation_and_isolates_memory(database, mon
     assert database.job_counts("tenant-demo")["queued"] == 0
 
 
-def test_proof_endpoint_returns_immediately_and_enforces_demo_size(database, monkeypatch):
+def test_proof_endpoint_enforces_demo_size(database, monkeypatch):
     monkeypatch.setattr(deps, "get_service", lambda: object())
     monkeypatch.setattr(deps, "settings", Settings(auth_mode="demo", demo_proof_case_limit=2))
     too_many = {"name": "Big run", "cases": [{"case_id": f"H{n}", "channel": "email", "message": "Hi"} for n in range(3)]}
@@ -493,9 +476,9 @@ def test_sliding_window_limiter_blocks_after_the_limit():
 
 
 def test_ai_endpoint_is_rate_limited_per_client(database, monkeypatch):
-    seed_demo_data(database)
+    case = ingest(database)
     monkeypatch.setattr(deps, "settings", Settings(auth_mode="demo", ai_requests_per_minute=2, groq_api_key=None))
-    body = {"case_id": "KOR-2401", "customer_id": "CUS-1042"}
+    body = {"case_id": case["case_id"], "customer_id": case["customer_id"]}
     statuses = [client().post("/api/triage", json=body).status_code for _ in range(3)]
     assert statuses == [503, 503, 429]
 
