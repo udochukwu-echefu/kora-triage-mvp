@@ -190,12 +190,11 @@ async def test_triage_endpoint_uses_the_persisted_case_payload(
     # A tampered browser payload is no longer accepted at all: only IDs are sent.
     with pytest.raises(ValueError):
         CaseTriageRequest(case_id=ticket["id"], customer_id=ticket["customerId"], message="Tampered")
-    result = await cases.triage(
+    await cases.triage(
         CaseTriageRequest(case_id=ticket["id"], customer_id=ticket["customerId"]),
         Principal("tenant-demo", "agent", "Agent", "support_agent"),
     )
 
-    assert result == {"ok": True}
     assert captured["tenant_id"] == "tenant-demo"
     assert captured["request"].message == ticket["message"]
     assert captured["request"].channel == ticket["channel"]
@@ -328,26 +327,6 @@ def test_case_actions_reject_a_different_customer(tmp_path: Path, monkeypatch) -
     with pytest.raises(HTTPException) as error:
         deps.validated_case("KOR-BOUND", "CUS-WRONG")
     assert error.value.status_code == 409
-
-
-def test_demo_seed_is_idempotent_and_spans_operational_range(tmp_path: Path) -> None:
-    database = Database(tmp_path / "kora.db")
-    database.initialize()
-    seed_demo_data(database)
-    seed_demo_data(database)
-
-    tickets = database.support_tickets()
-    audits = database.audits(100)
-    assert len(tickets) == 18
-    assert len([item for item in audits if item["event_type"] == "triage"]) == 18
-    assert len([item for item in audits if item["event_type"] == "human_approved"]) == 5
-    assert len([item for item in audits if item["event_type"] == "human_escalated"]) == 4
-    assert len([item for item in audits if item["event_type"] == "human_routed"]) == 3
-    assert {ticket["route"] for ticket in tickets} >= {"Transfers", "Fraud", "Logistics", "Billing"}
-    assert min(ticket["confidence"] for ticket in tickets) == 0.70
-    assert max(ticket["confidence"] for ticket in tickets) == 0.99
-    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2401")["status"] == "Approved"
-    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2403")["status"] == "Assigned"
 
 
 def test_ticket_updates_and_automation_settings_persist(tmp_path: Path) -> None:

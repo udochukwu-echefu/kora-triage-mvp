@@ -328,21 +328,28 @@ def test_minutes_ago_is_computed_from_the_last_customer_message(database):
     assert database.support_ticket(case["case_id"])["minutesAgo"] == 0
 
 
-def test_seed_reanchors_demo_ages_on_every_start(database):
+def test_demo_restart_refreshes_inbox_without_duplicating_audits(database):
     seed_demo_data(database)
     stale = (datetime.now(UTC) - timedelta(days=30)).isoformat()
     with database.connect() as connection:
         connection.execute("UPDATE support_ticket SET last_message_at = ?", (stale,))
     seed_demo_data(database)
-    ages = {ticket["id"]: ticket["minutesAgo"] for ticket in database.support_tickets()}
-    assert max(ages.values()) < 24 * 60
 
-
-def test_cases_include_lifecycle_in_one_query(database):
-    seed_demo_data(database)
-    items = cases.cases(MANAGER)["items"]
-    assert any(item.get("lifecycle", {}).get("assigned_to") for item in items)
-    assert all("createdAt" in item and "lastMessageAt" in item for item in items)
+    tickets = cases.cases(MANAGER)["items"]
+    assert any(ticket.get("lifecycle", {}).get("assigned_to") for ticket in tickets)
+    assert all(ticket["createdAt"] and ticket["lastMessageAt"] for ticket in tickets)
+    assert max(ticket["minutesAgo"] for ticket in tickets) < 24 * 60
+    audits = database.audits(100)
+    assert len(tickets) == 18
+    assert len([item for item in audits if item["event_type"] == "triage"]) == 18
+    assert len([item for item in audits if item["event_type"] == "human_approved"]) == 5
+    assert len([item for item in audits if item["event_type"] == "human_escalated"]) == 4
+    assert len([item for item in audits if item["event_type"] == "human_routed"]) == 3
+    assert {ticket["route"] for ticket in tickets} >= {"Transfers", "Fraud", "Logistics", "Billing"}
+    assert min(ticket["confidence"] for ticket in tickets) == 0.70
+    assert max(ticket["confidence"] for ticket in tickets) == 0.99
+    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2401")["status"] == "Approved"
+    assert next(ticket for ticket in tickets if ticket["id"] == "KOR-2403")["status"] == "Assigned"
 
 
 # 9. Multi-tenancy ----------------------------------------------------------------
@@ -495,9 +502,9 @@ def test_sliding_window_limiter_blocks_after_the_limit():
 
 
 def test_ai_endpoint_is_rate_limited_per_client(database, monkeypatch):
-    seed_demo_data(database)
+    case = ingest(database)
     monkeypatch.setattr(deps, "settings", Settings(auth_mode="demo", ai_requests_per_minute=2, groq_api_key=None))
-    body = {"case_id": "KOR-2401", "customer_id": "CUS-1042"}
+    body = {"case_id": case["case_id"], "customer_id": case["customer_id"]}
     statuses = [client().post("/api/triage", json=body).status_code for _ in range(3)]
     assert statuses == [503, 503, 429]
 
