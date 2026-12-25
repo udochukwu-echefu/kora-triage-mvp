@@ -5,7 +5,6 @@ const modelValue = (ticket, field) => ticket[`model${field[0].toUpperCase()}${fi
 const finite = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const percent = (value) => value == null ? "No sample" : `${Math.round(finite(value) * 100)}%`;
 const dateFormatter = new Intl.DateTimeFormat("en-NG", { day: "2-digit", month: "short", year: "numeric" });
-const shortDateFormatter = new Intl.DateTimeFormat("en-NG", { day: "2-digit", month: "short" });
 
 function EmptyChart({ children }) {
   return <div className="insight-empty-chart"><span>No chart yet</span><p>{children}</p></div>;
@@ -40,9 +39,7 @@ export default function InsightsView({ tickets = [], evaluationSummary, now = Da
     const correct = rows.filter((ticket) => modelValue(ticket, "intent") === ticket.truthIntent && modelValue(ticket, "urgency") === ticket.truthUrgency).length;
     const confidence = rows.length ? Math.round(rows.reduce((sum, ticket) => sum + finite(ticket.confidence), 0) / rows.length * 100) : 0;
     const accuracy = rows.length ? Math.round(correct / rows.length * 100) : 0;
-    const gap = rows.length ? Math.abs(confidence - accuracy) : null;
-    const state = gap == null ? "No sample" : gap <= 5 ? "Aligned" : gap <= 12 ? "Watch" : "Review";
-    return { band: `${min}–${max === 101 ? 100 : max}%`, confidence, accuracy, cases: rows.length, gap, state };
+    return { band: `${min}–${max === 101 ? 100 : max}%`, confidence, accuracy, cases: rows.length };
   });
 
   const byIntent = Object.values(labelled.reduce((groups, ticket) => {
@@ -64,15 +61,15 @@ export default function InsightsView({ tickets = [], evaluationSummary, now = Da
     return groups;
   }, {})).map((group) => ({ name: group.name, accuracy: Math.round(group.correct / group.total * 100), cases: group.total })).sort((a, b) => b.cases - a.cases).slice(0, 6);
 
-  const humanOwned = live.filter((ticket) => ticket.escalated || ticket.lifecycle?.state === "review_required").length;
-  const humanRate = live.length ? Math.round(humanOwned / live.length * 100) : 0;
-  const automated = Math.max(0, live.length - humanOwned);
+  const escalated = live.filter((ticket) => ticket.escalated || ticket.lifecycle?.state === "review_required").length;
+  const escalationRate = live.length ? Math.round(escalated / live.length * 100) : 0;
+  const notEscalated = live.length - escalated;
   const slaRisk = tickets.filter((ticket) => slaState(ticket, now)).length;
 
   const volumes = Object.entries(live.reduce((groups, ticket) => {
     const value = ticket.createdAt || ticket.created_at;
     const date = value ? new Date(value) : null;
-    const day = date && !Number.isNaN(date.valueOf()) ? shortDateFormatter.format(date) : "Current";
+    const day = date && !Number.isNaN(date.valueOf()) ? dateFormatter.format(date) : "Current";
     groups[day] = (groups[day] || 0) + 1;
     return groups;
   }, {})).map(([day, volume]) => ({ day, volume }));
@@ -94,14 +91,14 @@ export default function InsightsView({ tickets = [], evaluationSummary, now = Da
       </div>
 
       <section className="insight-summary-strip" aria-label="Operational summary">
-        <div><span>Human intervention</span><strong>{live.length ? `${humanRate}%` : "No sample"}</strong><small>{sampleLabel}</small></div>
+        <div><span>Escalation rate</span><strong>{live.length ? `${escalationRate}%` : "No sample"}</strong><small>{sampleLabel}</small></div>
         <div><span>Draft edit rate</span><strong>{percent(evaluationSummary?.draft_edit_rate)}</strong><small>{finite(evaluationSummary?.feedback_count)} reviewed responses</small></div>
         <div><span>SLA at risk</span><strong>{slaRisk}</strong><small>{tickets.filter((ticket) => ticket.lifecycle?.state !== "resolved").length} open conversations</small></div>
       </section>
 
       <section className="insight-calibration" aria-labelledby="calibration-title">
         <header><div><p className="insight-eyebrow">Primary quality check</p><h3 id="calibration-title">Confidence calibration</h3><p>Confidence should stay close to measured accuracy. Large gaps signal that automated decisions need review.</p></div><span>{labelled.length} labelled</span></header>
-        <div className="calibration-chart" role="img" aria-label={`Confidence calibration across five bands, based on ${labelled.length} labelled conversations`}>
+        <div className="calibration-chart" tabIndex={0} role="region" aria-label={`Confidence calibration across five bands, based on ${labelled.length} labelled conversations`}>
           <div className="calibration-y-axis" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div>
           <div className="calibration-plot">
             <div className="calibration-gridlines" aria-hidden="true"><i /><i /><i /><i /><i /></div>
@@ -123,13 +120,13 @@ export default function InsightsView({ tickets = [], evaluationSummary, now = Da
 
       <div className="insight-visual-grid">
         <section className="insight-visual insight-handling" aria-labelledby="handling-title">
-          <header><h3 id="handling-title">Handling mix</h3><span>{sampleLabel}</span></header>
-          {live.length ? <div className="handling-chart"><div className="handling-donut" style={{ background: `conic-gradient(var(--color-berry) 0 ${humanRate}%, var(--color-blue) ${humanRate}% 100%)` }}><span><strong>{humanRate}%</strong>human</span></div><div className="handling-legend"><p><i className="is-human" /><span>Human reviewed<small>{humanOwned} conversations</small></span></p><p><i className="is-automated" /><span>System handled<small>{automated} conversations</small></span></p></div></div> : <EmptyChart>Process conversations to compare human and automated handling.</EmptyChart>}
+          <header><h3 id="handling-title">Current escalation status</h3><span>{sampleLabel}</span></header>
+          {live.length ? <div className="handling-chart"><div className="handling-donut" style={{ background: `conic-gradient(var(--color-berry) 0 ${escalationRate}%, var(--color-blue) ${escalationRate}% 100%)` }}><span><strong>{escalationRate}%</strong>escalated</span></div><div className="handling-legend"><p><i className="is-escalated" /><span>Escalated or awaiting review<small>{escalated} conversations</small></span></p><p><i className="is-not-escalated" /><span>Not escalated<small>{notEscalated} conversations</small></span></p></div></div> : <EmptyChart>Process conversations to compare escalation status.</EmptyChart>}
         </section>
 
         <section className="insight-visual insight-volume" aria-labelledby="volume-title">
           <header><h3 id="volume-title">Processed volume</h3><span>{dateRange}</span></header>
-          {volumes.length ? <div className="volume-bars">{volumes.map((item) => <div key={item.day} className="volume-column" aria-label={`${item.day}: ${item.volume} conversations`}><span>{item.volume}</span><i><b style={{ height: `${Math.max(8, item.volume / maxVolume * 100)}%` }} /></i><small>{item.day}</small></div>)}</div> : <EmptyChart>Daily volume appears after the first conversation is processed.</EmptyChart>}
+          {volumes.length ? <div className="volume-bars" tabIndex={0} role="region" aria-label="Daily volumes">{volumes.map((item) => <div key={item.day} className="volume-column" aria-label={`${item.day}: ${item.volume} conversations`}><span>{item.volume}</span><i><b style={{ height: `${Math.max(8, item.volume / maxVolume * 100)}%` }} /></i><small>{item.day}</small></div>)}</div> : <EmptyChart>Daily volume appears after the first conversation is processed.</EmptyChart>}
         </section>
 
         <section className="insight-visual" aria-labelledby="issue-title">

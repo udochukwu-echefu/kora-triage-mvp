@@ -103,6 +103,10 @@ class Settings:
     demo_proof_case_limit: int = _int("KORA_DEMO_PROOF_CASE_LIMIT", 12)
     proof_concurrency: int = _int("KORA_PROOF_CONCURRENCY", 4)
 
+    def __post_init__(self) -> None:
+        if self.channel_mode not in {"demo", "live"}:
+            raise ValueError("KORA_CHANNEL_MODE must be demo or live")
+
     @property
     def delivery_ready(self) -> bool:
         """Whether at least one live customer channel can send a response."""

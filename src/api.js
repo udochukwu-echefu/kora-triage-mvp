@@ -49,8 +49,7 @@ async function api(path, options = {}) {
     ...options,
     headers: {
       ...(options.body ? JSON_HEADERS : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {})
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
     }
   });
   const payload = await response.json().catch(() => ({}));
@@ -62,7 +61,8 @@ async function api(path, options = {}) {
 }
 
 const post = (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) });
-const casePath = (ticket, action) => `/api/cases/${encodeURIComponent(ticket.id)}/${action}`;
+const postCase = (ticket, action, fields) =>
+  post(`/api/cases/${encodeURIComponent(ticket.id)}/${action}`, { customer_id: ticket.customerId, ...fields });
 
 export const getBackendHealth = () => api("/api/health");
 export const getBackendAudit = (limit = 100) => api(`/api/audit?limit=${encodeURIComponent(limit)}`);
@@ -70,8 +70,6 @@ export const getCases = () => api("/api/cases");
 export const getCurrentUser = () => api("/api/auth/me");
 export const getIntegrations = () => api("/api/integrations");
 export const getEvaluationSummary = () => api("/api/evaluations/summary");
-export const getEvaluationGate = () => api("/api/evaluations/gate");
-export const getJobs = (limit = 100) => api(`/api/jobs?limit=${encodeURIComponent(limit)}`);
 export const getCaseConversation = (caseId) => api(`/api/cases/${encodeURIComponent(caseId)}/conversation`);
 export const getPolicies = () => api("/api/policies");
 export const createPolicy = (policy) => post("/api/policies", policy);
@@ -91,11 +89,10 @@ export const addCaseNote = (caseId, body, mentions = []) =>
   post(`/api/cases/${encodeURIComponent(caseId)}/notes`, { body, mentions });
 
 export const verifyPaystackTransaction = (ticket, reference) =>
-  post(casePath(ticket, "verify-transaction"), { customer_id: ticket.customerId, reference });
+  postCase(ticket, "verify-transaction", { reference });
 
 export const saveManualAssessment = (ticket, assessment) =>
-  post(casePath(ticket, "manual-assessment"), {
-    customer_id: ticket.customerId,
+  postCase(ticket, "manual-assessment", {
     intent: assessment.intent,
     urgency: assessment.urgency,
     route: assessment.route,
@@ -106,24 +103,21 @@ export const saveManualAssessment = (ticket, assessment) =>
 export const runGroqTriage = (ticket) => post("/api/triage", { case_id: ticket.id, customer_id: ticket.customerId });
 
 export const recordCaseAction = (ticket, action, response = null, note = null, options = {}) =>
-  post(casePath(ticket, action), {
-    customer_id: ticket.customerId,
+  postCase(ticket, action, {
     note,
     response,
     require_automation_eligible: Boolean(options.requireAutomationEligible)
   });
 
 export const recordSensitiveReveal = (ticket) =>
-  post(casePath(ticket, "sensitive-reveal"), {
-    customer_id: ticket.customerId,
+  postCase(ticket, "sensitive-reveal", {
     note: "Agent revealed masked customer information"
   });
 
-export const recordCaseRoute = (ticket, team) => post(casePath(ticket, "route"), { customer_id: ticket.customerId, team });
+export const recordCaseRoute = (ticket, team) => postCase(ticket, "route", { team });
 
 export const recordCaseFeedback = (ticket, feedback) =>
-  post(casePath(ticket, "feedback"), {
-    customer_id: ticket.customerId,
+  postCase(ticket, "feedback", {
     corrected_intent: feedback.intent || null,
     corrected_urgency: feedback.urgency || null,
     corrected_route: feedback.route || null,
@@ -132,4 +126,4 @@ export const recordCaseFeedback = (ticket, feedback) =>
   });
 
 export const resolveCase = (ticket, resolution) =>
-  post(casePath(ticket, "resolve"), { customer_id: ticket.customerId, resolution });
+  postCase(ticket, "resolve", { resolution });

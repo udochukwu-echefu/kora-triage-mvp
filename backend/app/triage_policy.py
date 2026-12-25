@@ -107,14 +107,16 @@ def _numeric_amount(message: str) -> Decimal | None:
     return parse_amount(match.group(0)) if match else None
 
 
-def _days_overdue(text: str) -> int:
+def _days_overdue(text: str, *, include_ago: bool = False) -> int:
     """Largest "N days late/overdue/delayed/stuck" count mentioned."""
     longest = 0
     for match in re.finditer(r"\b(\d{1,2}|[a-z]+)\s+days?\b", text):
         token = match.group(1)
         count = int(token) if token.isdigit() else _COUNT_WORDS.get(token, 0)
         window = text[max(0, match.start() - 40): match.end() + 40]
-        if count and re.search(r"\b(?:late|overdue|delay|delayed|stuck|no movement|not moved|not changed)\b", window):
+        if include_ago and re.match(r"\s+ago\b", text[match.end():]):
+            longest = max(longest, count)
+        elif count and re.search(r"\b(?:late|overdue|delay|delayed|stuck|no movement|not moved|not changed)\b", window):
             longest = max(longest, count)
     return longest
 
@@ -161,9 +163,7 @@ def _policy_urgency(request: TriageRequest, result: ModelTriage) -> Urgency:
         return Urgency.low
 
     if intent == Intent.refund_pending:
-        overdue = _days_overdue(text) >= 3 or re.search(
-            r"\b(?:\d{1,2}|three|four|five|six|seven|several)\s+days?\s+ago\b", text
-        )
+        overdue = _days_overdue(text, include_ago=True) >= 3
         return Urgency.medium if overdue or not RECENT_REFUND.search(text) else Urgency.low
 
     if intent == Intent.general_enquiry and result.route == Route.payments:

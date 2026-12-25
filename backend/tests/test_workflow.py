@@ -224,21 +224,14 @@ async def test_failed_job_moves_to_dead_letter_and_marks_case_failed(
     database.initialize()
     case_id = "KOR-9999"
     database.set_lifecycle(case_id, "queued", tenant_id="tenant-a")
-    first_id = database.enqueue_job(
-        tenant_id="tenant-a",
-        job_type="unsupported",
-        idempotency_key="same-operation",
-        payload={"case_id": case_id},
-        max_attempts=1,
-    )
-    second_id = database.enqueue_job(
-        tenant_id="tenant-a",
-        job_type="unsupported",
-        idempotency_key="same-operation",
-        payload={"case_id": case_id},
-        max_attempts=1,
-    )
-    assert first_id == second_id
+    job = {
+        "tenant_id": "tenant-a",
+        "job_type": "unsupported",
+        "idempotency_key": "same-operation",
+        "payload": {"case_id": case_id},
+        "max_attempts": 1,
+    }
+    assert database.enqueue_job(**job) == database.enqueue_job(**job)
 
     worker = WorkflowWorker(
         database,
@@ -343,7 +336,6 @@ def test_delivery_receipt_updates_message_lifecycle_and_audit(
 
 def test_gold_dataset_has_100_cases_and_required_operational_coverage() -> None:
     summary = dataset_summary()
-    assert len(GOLD_CASES) == 100
     assert summary["cases"] == 100
     assert set(summary["languages"]) == {"english", "mixed", "pidgin"}
     assert set(summary["channels"]) == {"email", "whatsapp"}
@@ -356,16 +348,8 @@ def test_gold_dataset_has_100_cases_and_required_operational_coverage() -> None:
         "transfer_dispute",
     }
     cases = [case for case in GOLD_CASES if case.case_id in SMOKE_CASE_IDS]
-    assert len(cases) == 11
     assert len({case.intent for case in cases}) == 11
-    assert {case.domain for case in cases} == {
-        "account_issue",
-        "billing_dispute",
-        "delivery_complaint",
-        "duplicate_charge",
-        "fraud_unauthorised",
-        "transfer_dispute",
-    }
+    assert {case.domain for case in cases} == set(summary["domains"])
     assert {language: sum(case.language == language for case in cases) for language in {"english", "mixed", "pidgin"}} == {
         "english": 4,
         "mixed": 3,
@@ -417,7 +401,6 @@ def test_benchmark_scores_route_and_normalised_entities() -> None:
 
 @pytest.mark.parametrize("case", GOLD_CASES, ids=lambda case: case.case_id)
 def test_operational_policy_matches_gold_routing_and_urgency(case) -> None:
-    expected = case.entities
     request = TriageRequest(
         case_id=case.case_id,
         channel=case.channel,
@@ -427,24 +410,17 @@ def test_operational_policy_matches_gold_routing_and_urgency(case) -> None:
     )
     model_result = ModelTriage(
         intent=Intent(case.intent),
-        urgency=Urgency.critical,
+        # Start with a wrong priority so passing through the model output fails.
+        urgency=Urgency.low if case.urgency == "critical" else Urgency.critical,
         sentiment=Sentiment.concerned,
         route=Route.general_support,
         confidence=0.9,
         entities=ExtractedEntities(
-            amount=expected["amount"],
-            transaction_id=expected["transactionId"],
-            order_id=expected["orderId"],
-            account_last4=(
-                "".join(filter(str.isdigit, expected["account"]))[-4:]
-                if expected["account"]
-                else None
-            ),
-            card_last4=(
-                "".join(filter(str.isdigit, expected["card"]))[-4:]
-                if expected["card"]
-                else None
-            ),
+            amount=None,
+            transaction_id=None,
+            order_id=None,
+            account_last4=None,
+            card_last4=None,
         ),
         memory_used=False,
         evidence=["Customer message provides the complaint type."],

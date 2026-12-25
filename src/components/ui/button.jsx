@@ -7,7 +7,6 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "border border-transparent bg-orange text-on-orange shadow-sm hover:-translate-y-px hover:bg-orange-hover active:translate-y-0 active:shadow-none disabled:border-line disabled:bg-muted-surface disabled:text-ink-faint disabled:opacity-100 disabled:shadow-none",
-        accent: "border border-transparent bg-berry text-paper shadow-sm hover:-translate-y-px hover:bg-berry/90 active:translate-y-0 active:shadow-none",
         outline: "border border-line-strong bg-paper hover:-translate-y-px hover:border-ink hover:bg-paper hover:shadow-float active:translate-y-0 active:shadow-none",
         ghost: "hover:bg-muted-surface",
         quiet: "text-ink-muted hover:text-ink"

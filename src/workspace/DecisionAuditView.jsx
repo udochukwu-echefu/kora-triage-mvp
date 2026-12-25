@@ -22,6 +22,7 @@ const auditLabels = {
   sensitive_data_revealed: "Sensitive data revealed",
   message_received: "Customer message received",
   response_sent: "Reply sent",
+  delivery_uncertain: "Check delivery",
   delivery_updated: "Delivery receipt",
   delivery_cancelled: "Send cancelled for re-review",
   delivery_failed: "Delivery failed",
@@ -36,6 +37,27 @@ const auditLabels = {
   policy_activated: "Policy activated",
   policy_paused: "Policy paused"
 };
+
+const scopes = {
+  automation: new Set([
+    "triage", "safety_policy_auto_approved", "confidence_auto_approved", "message_received",
+    "response_sent", "delivery_updated", "delivery_cancelled", "delivery_failed",
+    "delivery_uncertain", "delivery_retry_scheduled", "manual_queue_required", "ai_retry_scheduled"
+  ]),
+  governance: new Set(["policy_created", "policy_activated", "policy_paused", "proof_run_completed", "automation_settings_changed"]),
+  human: new Set([
+    "human_routed", "human_escalated", "human_approved", "sensitive_data_revealed", "case_resolved",
+    "case_assignment_changed", "internal_note_added", "human_feedback", "manual_triage", "transaction_verified"
+  ])
+};
+
+export function eventScope(item) {
+  return Object.keys(scopes).find((scope) => scopes[scope].has(item.event_type)) || "other";
+}
+
+const scopeIcons = { automation: Bot, governance: BookOpenCheck, human: UserRoundCheck, other: Activity };
+const scopeIcon = (item) => scopeIcons[eventScope(item)];
+
 export default function DecisionAuditView({ items, loading }) {
   const [search, setSearch] = useState("");
   const [eventType, setEventType] = useState("all");
@@ -44,14 +66,9 @@ export default function DecisionAuditView({ items, loading }) {
   const [scope, setScope] = useState("all");
   const [selectedEventId, setSelectedEventId] = useState(null);
   const displayActor = (item) => item.event_type === "triage" ? "Kora automation" : item.actor || "System";
-  const eventScope = (item) => {
-    if (["triage", "safety_policy_auto_approved", "confidence_auto_approved"].includes(item.event_type)) return "automation";
-    if (["policy_created", "policy_activated", "policy_paused", "proof_run_completed", "automation_settings_changed"].includes(item.event_type)) return "governance";
-    return "human";
-  };
   const eventName = (item) => auditLabels[item.event_type] || item.event_type.replaceAll("_", " ");
   const decisionSummary = (item) => item.decision?.intent || item.decision?.status || "Recorded action";
-  const reason = (item) => item.guardrails?.reason || item.decision?.evidence?.join("; ") || "Agent decision";
+  const reason = (item) => item.guardrails?.reason || item.decision?.reason || item.decision?.evidence?.join("; ") || "No reason recorded";
   const filtered = items.filter((item) => {
     const haystack = `${item.case_id} ${item.customer_id} ${item.event_type} ${eventName(item)} ${decisionSummary(item)} ${displayActor(item)} ${reason(item)}`.toLowerCase();
     return (!search || haystack.includes(search.toLowerCase())) && (scope === "all" || eventScope(item) === scope) && (eventType === "all" || item.event_type === eventType) && (actor === "all" || displayActor(item) === actor) && (!dateFrom || new Date(item.created_at) >= new Date(`${dateFrom}T00:00:00`));
@@ -64,11 +81,10 @@ export default function DecisionAuditView({ items, loading }) {
   const selectedItem = filtered.find((item) => item.id === selectedEventId) || filtered[0] || null;
   const scopeOptions = [
     { key: "all", label: "All activity", description: "Complete decision record", icon: Activity, count: items.length },
-    { key: "automation", label: "Automation", description: "Classifications and policy actions", icon: Bot, count: items.filter((item) => eventScope(item) === "automation").length },
+    { key: "automation", label: "Automation", description: "Classifications and delivery", icon: Bot, count: items.filter((item) => eventScope(item) === "automation").length },
     { key: "human", label: "Human actions", description: "Agent decisions and access", icon: UserRoundCheck, count: items.filter((item) => eventScope(item) === "human").length },
     { key: "governance", label: "Governance", description: "Policies and evaluations", icon: BookOpenCheck, count: items.filter((item) => eventScope(item) === "governance").length }
   ];
-  const scopeIcon = (item) => eventScope(item) === "automation" ? Bot : eventScope(item) === "governance" ? BookOpenCheck : UserRoundCheck;
   const dateLabel = (value) => new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
   const timeLabel = (value) => new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
@@ -105,10 +121,10 @@ export default function DecisionAuditView({ items, loading }) {
               })}</TableBody></Table>
             </div>
             <aside className="audit-inspector" aria-labelledby="audit-inspector-title">
-              {selectedItem && <><header><div><p className="section-label">Event details</p><h3 id="audit-inspector-title">{eventName(selectedItem)}</h3></div><span className={cn("audit-event-icon", `audit-event-icon-${eventScope(selectedItem)}`)}>{(() => { const Icon = scopeIcon(selectedItem); return <Icon aria-hidden="true" />; })()}</span></header><p className="audit-inspector-summary">{decisionSummary(selectedItem)}</p><dl><div><dt>Case</dt><dd>{selectedItem.case_id}<small>{selectedItem.customer_id}</small></dd></div><div><dt>Actor</dt><dd>{displayActor(selectedItem)}</dd></div><div><dt>Recorded</dt><dd>{dateLabel(selectedItem.created_at)}<small>{timeLabel(selectedItem.created_at)}</small></dd></div><div><dt>Technical source</dt><dd>{selectedItem.model || "Human action"}</dd></div></dl><div className="audit-reason"><span>Evidence or reason</span><p>{reason(selectedItem)}</p></div></>}
+              {selectedItem && <><header><div><p className="section-label">Event details</p><h3 id="audit-inspector-title">{eventName(selectedItem)}</h3></div><span className={cn("audit-event-icon", `audit-event-icon-${eventScope(selectedItem)}`)}>{(() => { const Icon = scopeIcon(selectedItem); return <Icon aria-hidden="true" />; })()}</span></header><p className="audit-inspector-summary">{decisionSummary(selectedItem)}</p><dl><div><dt>Case</dt><dd>{selectedItem.case_id}<small>{selectedItem.customer_id}</small></dd></div><div><dt>Actor</dt><dd>{displayActor(selectedItem)}</dd></div><div><dt>Recorded</dt><dd>{dateLabel(selectedItem.created_at)}<small>{timeLabel(selectedItem.created_at)}</small></dd></div><div><dt>Technical source</dt><dd>{selectedItem.model || "No model recorded"}</dd></div></dl><div className="audit-reason"><span>Evidence or reason</span><p>{reason(selectedItem)}</p></div></>}
             </aside>
           </div>
-          <div className="audit-mobile-list">{filtered.map((item) => { const Icon = scopeIcon(item); return <article key={item.id} className="audit-mobile-record"><div className="audit-record-heading"><span className={cn("audit-event-icon", `audit-event-icon-${eventScope(item)}`)}><Icon aria-hidden="true" /></span><div><span>{eventName(item)}</span><strong>{decisionSummary(item)}</strong></div><time dateTime={item.created_at}>{dateLabel(item.created_at)}<small>{timeLabel(item.created_at)}</small></time></div><dl><div><dt>Case</dt><dd>{item.case_id}</dd></div><div><dt>Actor</dt><dd>{displayActor(item)}</dd></div></dl><details className="audit-expansion"><summary>Inspect event <ChevronDown className="size-4" /></summary><div><p><strong>Evidence or reason:</strong> {reason(item)}</p><p><strong>Customer:</strong> {item.customer_id}</p><p><strong>Technical source:</strong> {item.model || "Human action"}</p></div></details></article>; })}</div>
+          <div className="audit-mobile-list">{filtered.map((item) => { const Icon = scopeIcon(item); return <article key={item.id} className="audit-mobile-record"><div className="audit-record-heading"><span className={cn("audit-event-icon", `audit-event-icon-${eventScope(item)}`)}><Icon aria-hidden="true" /></span><div><span>{eventName(item)}</span><strong>{decisionSummary(item)}</strong></div><time dateTime={item.created_at}>{dateLabel(item.created_at)}<small>{timeLabel(item.created_at)}</small></time></div><dl><div><dt>Case</dt><dd>{item.case_id}</dd></div><div><dt>Actor</dt><dd>{displayActor(item)}</dd></div></dl><details className="audit-expansion"><summary>Inspect event <ChevronDown className="size-4" /></summary><div><p><strong>Evidence or reason:</strong> {reason(item)}</p><p><strong>Customer:</strong> {item.customer_id}</p><p><strong>Technical source:</strong> {item.model || "No model recorded"}</p></div></details></article>; })}</div>
         </> : <div className="audit-empty"><Search aria-hidden="true" /><strong>{items.length ? "No events match this investigation" : "No persisted decisions yet"}</strong><p>{items.length ? "Adjust the search, activity scope, date, event type, or actor to broaden the result." : "Run live triage to create the first auditable decision record."}</p>{hasFilters && <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>}</div>}
       </section>
     </div>

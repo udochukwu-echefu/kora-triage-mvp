@@ -81,10 +81,19 @@ describe("CSV import and export", () => {
     expect(parseCsv(csv)[1]).toEqual(["₦45,000, pending", "'=HYPERLINK(\"http://x\")"]);
   });
 
+  it("rejects CSV rows with missing or extra columns", () => {
+    expect(() => csvToProofCases("case_id,message\nA")).toThrow("row 2");
+    expect(() => csvToProofCases("case_id,message\nA,hello,extra")).toThrow("row 2");
+  });
+
   it("validates cases before upload", () => {
+    const valid = { case_id: "A", channel: "email", message: "Hi" };
+    expect(validateProofCases([valid])).toEqual([valid]);
     expect(() => validateProofCases([])).toThrow("at least one");
-    expect(() => validateProofCases([{ channel: "sms", message: "hi" }])).toThrow("Rows 1");
-    expect(() => validateProofCases(Array.from({ length: 101 }, () => ({ channel: "email", message: "x" })))).toThrow("100");
+    expect(() => validateProofCases([{ ...valid, channel: "sms" }])).toThrow("Rows 1");
+    expect(() => validateProofCases([{ ...valid, message: "   " }])).toThrow("Rows 1");
+    expect(() => validateProofCases([{ ...valid, case_id: undefined }])).toThrow("Rows 1");
+    expect(() => validateProofCases(Array(101).fill(valid))).toThrow("100");
   });
 
   it("estimates run time from the measured model latency", () => {

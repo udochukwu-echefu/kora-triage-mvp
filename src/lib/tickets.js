@@ -139,7 +139,8 @@ export function csvToProofCases(text) {
   const [headerRow = [], ...rows] = parseCsv(text);
   const headers = headerRow.map((value) => value.trim().toLowerCase());
   return rows.map((cells, index) => {
-    const row = Object.fromEntries(headers.map((header, column) => [header, (cells[column] ?? "").trim()]));
+    if (cells.length !== headers.length) throw new Error(`CSV row ${index + 2} must match the header width.`);
+    const row = Object.fromEntries(headers.map((header, column) => [header, cells[column].trim()]));
     const expected = row.expected_intent || row.expected_urgency || row.expected_route
       ? { intent: row.expected_intent || undefined, urgency: row.expected_urgency || undefined, route: row.expected_route || undefined }
       : undefined;
@@ -157,8 +158,12 @@ export function csvToProofCases(text) {
 export function validateProofCases(items) {
   if (!Array.isArray(items) || !items.length) throw new Error("Add at least one historical case.");
   if (items.length > MAX_PROOF_CASES) throw new Error(`Use ${MAX_PROOF_CASES} cases or fewer per evaluation.`);
-  const invalid = items.map((item, index) => (!item?.message || !["email", "whatsapp"].includes(item?.channel) ? index + 1 : null)).filter(Boolean);
-  if (invalid.length) throw new Error(`Rows ${invalid.join(", ")} need a message and a valid email or whatsapp channel.`);
+  const validText = (text, max) => typeof text === "string" && text.trim() && [...text.trim()].length <= max;
+  const invalid = items.flatMap((item, index) =>
+    validText(item?.case_id, 80) && validText(item.message, 8000) && ["email", "whatsapp"].includes(item.channel)
+      ? [] : [index + 1]
+  );
+  if (invalid.length) throw new Error(`Rows ${invalid.join(", ")} need a case ID (up to 80 characters), a message (up to 8,000 characters) and an email or whatsapp channel.`);
   return items;
 }
 

@@ -96,6 +96,6 @@ def auto_approval_decision(
         return AutomationDecision(False, "Human review required: customer information is incomplete.", "incomplete_information")
     if not delivery_available:
         return AutomationDecision(False, "Human review required: customer delivery is not connected.", "delivery")
-    if confidence * 100 < threshold:
+    if confidence < threshold / 100:
         return AutomationDecision(False, f"Human review required: confidence is below {threshold}%.", "confidence")
     return AutomationDecision(True, "Eligible for auto-approval under the active safety policy.", "eligible")

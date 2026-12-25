@@ -81,7 +81,7 @@ def approve(
                     detail="Add a review note (10+ characters) explaining why this reply is safe to send.",
                 )
         predicted_response = latest["decision"].get("response") or ""
-        reviewed_response = (action.response or predicted_response).strip()
+        reviewed_response = (predicted_response if action.response is None else action.response).strip()
         if not reviewed_response:
             raise HTTPException(status_code=422, detail="Write a reply before approving.")
         # Human edits get the same checks as AI drafts.

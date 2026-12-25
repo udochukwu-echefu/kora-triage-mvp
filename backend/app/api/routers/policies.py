@@ -32,25 +32,26 @@ def create_policy(
     principal: Principal = Depends(manager_principal),
     _: None = Depends(write_rate_limit),
 ) -> dict:
-    policy = deps.database.add_policy(
-        tenant_id=principal.tenant_id,
-        **value.model_dump(),
-    )
-    deps.database.add_audit(
-        case_id="POLICY",
-        customer_id="workspace",
-        event_type="policy_created",
-        model=None,
-        request={},
-        decision={
-            "policy_id": policy["id"],
-            "title": policy["title"],
-            "version": policy["version"],
-        },
-        guardrails={},
-        actor=principal.display_name,
-        tenant_id=principal.tenant_id,
-    )
+    with deps.database.transaction():
+        policy = deps.database.add_policy(
+            tenant_id=principal.tenant_id,
+            **value.model_dump(),
+        )
+        deps.database.add_audit(
+            case_id="POLICY",
+            customer_id="workspace",
+            event_type="policy_created",
+            model=None,
+            request={},
+            decision={
+                "policy_id": policy["id"],
+                "title": policy["title"],
+                "version": policy["version"],
+            },
+            guardrails={},
+            actor=principal.display_name,
+            tenant_id=principal.tenant_id,
+        )
     return policy
 
 
@@ -61,22 +62,23 @@ def update_policy_state(
     principal: Principal = Depends(manager_principal),
     _: None = Depends(write_rate_limit),
 ) -> dict:
-    policy = deps.database.set_policy_active(
-        policy_id, value.active, principal.tenant_id
-    )
-    if not policy:
-        raise HTTPException(status_code=404, detail="Policy not found.")
-    deps.database.add_audit(
-        case_id="POLICY",
-        customer_id="workspace",
-        event_type="policy_activated" if value.active else "policy_paused",
-        model=None,
-        request={},
-        decision={"policy_id": policy_id, "title": policy["title"], "active": value.active},
-        guardrails={},
-        actor=principal.display_name,
-        tenant_id=principal.tenant_id,
-    )
+    with deps.database.transaction():
+        policy = deps.database.set_policy_active(
+            policy_id, value.active, principal.tenant_id
+        )
+        if not policy:
+            raise HTTPException(status_code=404, detail="Policy not found.")
+        deps.database.add_audit(
+            case_id="POLICY",
+            customer_id="workspace",
+            event_type="policy_activated" if value.active else "policy_paused",
+            model=None,
+            request={},
+            decision={"policy_id": policy_id, "title": policy["title"], "active": value.active},
+            guardrails={},
+            actor=principal.display_name,
+            tenant_id=principal.tenant_id,
+        )
     return policy
 
 
@@ -104,26 +106,27 @@ def update_automation_settings(
             status_code=422,
             detail="Mandatory review threshold must be lower than auto-approve threshold.",
         )
-    if value.enabled and not deps.database.policies(principal.tenant_id, active_only=True):
-        raise HTTPException(
-            status_code=422,
-            detail="Add and activate an approved policy before enabling auto-approval.",
+    with deps.database.transaction():
+        if value.enabled and not deps.database.policies(principal.tenant_id, active_only=True):
+            raise HTTPException(
+                status_code=422,
+                detail="Add and activate an approved policy before enabling auto-approval.",
+            )
+        if value.enabled and not deps.settings.delivery_ready:
+            raise HTTPException(
+                status_code=422,
+                detail="Connect a live customer delivery channel before enabling auto-approval.",
+            )
+        deps.database.set_setting("automation", value.model_dump(), principal.tenant_id)
+        deps.database.add_audit(
+            case_id="SETTINGS",
+            customer_id="workspace",
+            event_type="automation_settings_changed",
+            model=None,
+            request={},
+            decision=value.model_dump(),
+            guardrails={},
+            actor=principal.display_name,
+            tenant_id=principal.tenant_id,
         )
-    if value.enabled and not deps.settings.delivery_ready:
-        raise HTTPException(
-            status_code=422,
-            detail="Connect a live customer delivery channel before enabling auto-approval.",
-        )
-    deps.database.set_setting("automation", value.model_dump(), principal.tenant_id)
-    deps.database.add_audit(
-        case_id="SETTINGS",
-        customer_id="workspace",
-        event_type="automation_settings_changed",
-        model=None,
-        request={},
-        decision=value.model_dump(),
-        guardrails={},
-        actor=principal.display_name,
-        tenant_id=principal.tenant_id,
-    )
     return value

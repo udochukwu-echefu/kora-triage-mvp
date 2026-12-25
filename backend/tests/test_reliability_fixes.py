@@ -8,6 +8,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -470,7 +471,7 @@ async def test_proof_mode_simulates_automation_and_isolates_memory(database, mon
     assert database.job_counts("tenant-demo")["queued"] == 0
 
 
-def test_proof_endpoint_returns_immediately_and_enforces_demo_size(database, monkeypatch):
+def test_proof_endpoint_enforces_demo_size(database, monkeypatch):
     monkeypatch.setattr(deps, "get_service", lambda: object())
     monkeypatch.setattr(deps, "settings", Settings(auth_mode="demo", demo_proof_case_limit=2))
     too_many = {"name": "Big run", "cases": [{"case_id": f"H{n}", "channel": "email", "message": "Hi"} for n in range(3)]}
@@ -490,6 +491,7 @@ def test_sliding_window_limiter_blocks_after_the_limit():
     limiter.check("ip:2", 3)  # other clients are unaffected
     now["t"] = 61
     limiter.check("ip:1", 3)
+    assert "ip:2" not in limiter._hits
 
 
 def test_ai_endpoint_is_rate_limited_per_client(database, monkeypatch):
@@ -524,3 +526,84 @@ def test_team_availability_is_editable_by_self_or_manager(database):
         operations.set_team_availability(musa["id"], TeamAvailabilityRequest(availability="Online"), agent)
     assert operations.set_team_availability(members["Bola Martins"]["id"], TeamAvailabilityRequest(availability="Away"), agent)["availability"] == "Away"
     assert operations.set_team_availability(musa["id"], TeamAvailabilityRequest(availability="Online"), MANAGER)["availability"] == "Online"
+
+def test_invalid_channel_mode_is_rejected_before_delivery():
+    with pytest.raises(ValueError, match="KORA_CHANNEL_MODE"):
+        Settings(channel_mode="typo")
+
+
+@pytest.mark.asyncio
+async def test_worker_restart_after_provider_acceptance_requires_reconciliation(database, monkeypatch):
+    case = ingest(database)
+    drain_triage_jobs(database)
+    queue_send(database, case)
+    gateway = CountingGateway()
+
+    def crash(**kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "add_message", crash)
+        with pytest.raises(asyncio.CancelledError):
+            await WorkflowWorker(database, lambda: None, gateway).process_one()
+    restarted = WorkflowWorker(database, lambda: None, gateway, lease_seconds=0)
+    assert await restarted.process_one()
+    assert not await restarted.process_one()
+    assert len(gateway.calls) == 1
+    assert database.lifecycle(case["case_id"])["state"] == "review_required"
+    assert database.audit_event_exists(case["case_id"], "delivery_uncertain")
+
+
+@pytest.mark.asyncio
+async def test_connection_failure_before_dispatch_allows_retry(database, monkeypatch):
+    case = ingest(database)
+    drain_triage_jobs(database)
+    job_id = queue_send(database, case)
+    gateway = CountingGateway()
+    worker = WorkflowWorker(database, lambda: None, gateway)
+
+    async def offline(**kwargs):
+        raise httpx.ConnectTimeout("unreachable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gateway, "send", offline)
+        assert await worker.process_one()
+    with database.connect() as connection:
+        connection.execute("UPDATE delivery_job SET run_after = '2000-01-01' WHERE id = ?", (job_id,))
+    assert await worker.process_one()
+    assert len(gateway.calls) == 1
+    assert database.lifecycle(case["case_id"])["state"] == "sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("automatic", [True, False])
+async def test_dispatch_checks_origin_even_if_agent_uses_policy_name(database, automatic):
+    case = ingest(database)
+    drain_triage_jobs(database)
+    job_id = queue_send(database, case)
+    kind = "auto-send" if automatic else "approved-send"
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE delivery_job SET idempotency_key = ?, "
+            "payload_json = json_set(payload_json, '$.actor', 'automation-policy') WHERE id = ?",
+            (f"tenant-demo:{kind}:1", job_id),
+        )
+    gateway = CountingGateway()
+    assert await WorkflowWorker(database, lambda: None, gateway).process_one()
+    assert len(gateway.calls) == (0 if automatic else 1)
+
+
+@pytest.mark.asyncio
+async def test_delivery_receipt_does_not_overwrite_a_concurrent_resolution(database):
+    case = ingest(database)
+    drain_triage_jobs(database)
+    queue_send(database, case)
+
+    class ResolvingGateway(CountingGateway):
+        async def send(self, **kwargs):
+            database.set_lifecycle(case["case_id"], "resolved")
+            return await super().send(**kwargs)
+
+    assert await WorkflowWorker(database, lambda: None, ResolvingGateway()).process_one()
+    assert database.lifecycle(case["case_id"])["state"] == "resolved"
+    assert database.audit_event_exists(case["case_id"], "response_sent")

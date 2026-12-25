@@ -437,7 +437,7 @@ DEMO_HUMAN_DECISIONS = [
         },
         "guardrails": {
             "human_override": True,
-            "reason": "Low confidence and a missing transaction reference require a specialist to gather evidence.",
+            "reason": "The payroll deadline and transfer value require specialist review.",
         },
         "ticket_updates": {"status": "Assigned", "escalated": True},
     },
@@ -472,10 +472,21 @@ def seed_demo_data(database: Database, tenant_id: str = "tenant-demo") -> None:
     Ticket ages are re-anchored to "now" on each start so the demo queue keeps
     realistic SLA timings instead of every case becoming days overdue.
     """
+    with database.transaction():
+        # Some older deployments allocated live cases in the demo ID range.
+        tickets = {
+            ticket["id"]: ticket
+            for ticket in DEMO_TICKETS
+            if not database.latest_inbound_message(ticket["id"], tenant_id)
+        }
+        _seed_workspace(database, tenant_id, tickets)
+
+
+def _seed_workspace(database: Database, tenant_id: str, tickets_by_id: dict[str, dict]) -> None:
     now = datetime.now(UTC)
     for member in DEMO_TEAM:
         database.upsert_team_member(tenant_id=tenant_id, **member)
-    for ticket in DEMO_TICKETS:
+    for ticket in tickets_by_id.values():
         database.add_support_ticket(
             {
                 **ticket,
@@ -528,9 +539,10 @@ def seed_demo_data(database: Database, tenant_id: str = "tenant-demo") -> None:
             tenant_id=tenant_id,
         )
 
-    tickets_by_id = {ticket["id"]: ticket for ticket in DEMO_TICKETS}
     for action in DEMO_HUMAN_DECISIONS:
-        ticket = tickets_by_id[action["case_id"]]
+        ticket = tickets_by_id.get(action["case_id"])
+        if not ticket:
+            continue
         if database.audit_event_exists(ticket["id"], action["event_type"], tenant_id):
             continue
         event_time = (
@@ -559,7 +571,9 @@ def seed_demo_data(database: Database, tenant_id: str = "tenant-demo") -> None:
     for action in DEMO_HUMAN_DECISIONS:
         if action["event_type"] != "human_escalated":
             continue
-        ticket = tickets_by_id[action["case_id"]]
+        ticket = tickets_by_id.get(action["case_id"])
+        if not ticket:
+            continue
         if database.lifecycle(ticket["id"], tenant_id):
             continue
         database.set_lifecycle(

@@ -35,6 +35,14 @@ class MessageRepository(SQLiteStore):
             )
             return cursor.rowcount == 1
 
+    def has_provider_message(self, provider: str, provider_message_id: str) -> bool:
+        """Match the unique message index without exposing the owning case."""
+        with self.connect() as connection:
+            return connection.execute(
+                "SELECT 1 FROM support_message WHERE provider = ? AND provider_message_id = ?",
+                (provider, provider_message_id),
+            ).fetchone() is not None
+
     def add_message(
         self,
         *,

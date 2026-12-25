@@ -17,12 +17,19 @@ REQUEST_CUE = re.compile(
     r"input|drop|forward|what is|what's|whats|kindly|please|need)\b|\?",
     re.IGNORECASE,
 )
-# Safety advice ("never share your PIN") is allowed.
-NEGATION = re.compile(
-    r"\b(?:never|do not|don['’]t|dont|not to|avoid|won['’]t ask|will not ask|no one)\b",
+# Exempt the specific advice or masked fragment, never the whole sentence.
+PARTIAL_CARD = re.compile(
+    r"\blast (?:four|4)(?: digits)? of (?:the |your )?card number\b|"
+    r"\bcard number ending (?:in )?\d{4}\b",
     re.IGNORECASE,
 )
-PARTIAL_CARD = re.compile(r"\b(?:last (?:four|4)|ending)\b", re.IGNORECASE)
+SAFETY_ADVICE = re.compile(
+    r"\b(?:(?:never|do not|don['’]?t|not to|avoid) (?:send|share|give|provide|enter|sharing)|"
+    r"(?:will not|won['’]t|never) ask (?:you )?for) "
+    rf"(?:your |a |the )?{SECRET_TERMS.pattern}"
+    rf"(?:(?:, | or | and )(?:your )?{SECRET_TERMS.pattern})*",
+    re.IGNORECASE,
+)
 
 UNSAFE_COMPLETION_CLAIM = re.compile(
     r"\b(?:we have|i have|has been|have been)\s+(?:reversed|refunded|blocked|unblocked|credited|restored)\b",
@@ -61,15 +68,8 @@ class GuardrailDecision:
 
 def requests_sensitive_data(text: str) -> bool:
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        if not SECRET_TERMS.search(sentence):
-            continue
-        if NEGATION.search(sentence):
-            continue
-        if PARTIAL_CARD.search(sentence) and not re.search(
-            r"\b(?:pin|otp|password|passcode|cvv|cvc|bvn|nin)\b", sentence, re.IGNORECASE
-        ):
-            continue
-        if REQUEST_CUE.search(sentence):
+        remaining = SAFETY_ADVICE.sub("", PARTIAL_CARD.sub("", sentence))
+        if SECRET_TERMS.search(remaining) and REQUEST_CUE.search(remaining):
             return True
     return False
 

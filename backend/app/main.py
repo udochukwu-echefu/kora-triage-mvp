@@ -93,7 +93,4 @@ if frontend_dist.is_dir():
     async def workspace_entry() -> FileResponse:
         return FileResponse(frontend_dist / "index.html")
 
-
-# API and SPA entry routes are registered first so the frontend mount cannot shadow them.
-if frontend_dist.is_dir():
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

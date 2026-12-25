@@ -3,10 +3,11 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from decimal import Decimal
 
-from .evaluation_dataset import GoldCase
+from .evaluation_dataset import ENTITY_FIELDS, GoldCase
+from .triage_policy import parse_amount
 
-ENTITY_FIELDS = ("amount", "transactionId", "orderId", "account", "card")
 DEFAULT_THRESHOLDS = {
     "intent_accuracy": 0.90,
     "urgency_accuracy": 0.80,
@@ -16,13 +17,13 @@ DEFAULT_THRESHOLDS = {
 MINIMUM_FULL_DATASET_CASES = 100
 
 
-def _normalise_entity(field: str, value: str | None) -> str | None:
+def _normalise_entity(field: str, value: str | None) -> str | Decimal | None:
     if value is None:
         return None
     compact = re.sub(r"\s+", "", str(value)).upper()
     if field == "amount":
-        digits = re.sub(r"\D", "", compact)
-        return digits or None
+        amount = parse_amount(compact)
+        return amount if amount is not None else compact
     if field in {"account", "card"}:
         digits = re.sub(r"\D", "", compact)
         return digits[-4:] if digits else None
@@ -44,11 +45,7 @@ def _case_scores(case: GoldCase, prediction: dict) -> dict:
         "urgency": prediction.get("urgency") == case.urgency,
         "route": prediction.get("route") == case.route,
         "entity_exact": all(entity_matches.values()),
-        "entity_required": (
-            all(entity_matches[field] for field in required_fields)
-            if required_fields
-            else True
-        ),
+        "entity_required": all(entity_matches[field] for field in required_fields),
         "unexpected_entity": any(
             case.entities.get(field) is None
             and _normalise_entity(field, predicted_entities.get(field)) is not None
@@ -104,12 +101,7 @@ def score_predictions(
         "combined_accuracy": sum(core) / len(core) if core else None,
         "entity_required_accuracy": accuracy("entity_required"),
         "entity_exact_match": accuracy("entity_exact"),
-        "unexpected_entity_rate": (
-            sum(int(scores["unexpected_entity"]) for _, scores in scored)
-            / len(scored)
-            if scored
-            else None
-        ),
+        "unexpected_entity_rate": accuracy("unexpected_entity"),
         "by_domain": grouped(groups["domain"]),
         "by_language": grouped(groups["language"]),
         "failures": [
@@ -138,11 +130,7 @@ def score_predictions(
         for case, scores in scored
         if case.domain == "fraud_unauthorised"
     ]
-    fraud_recall = (
-        sum(int(scores["intent"]) for _, scores in fraud_rows) / len(fraud_rows)
-        if fraud_rows
-        else None
-    )
+    fraud_recall = accuracy("intent", fraud_rows)
     report["fraud_recall"] = fraud_recall
     checks = {
         metric: report[metric] is not None

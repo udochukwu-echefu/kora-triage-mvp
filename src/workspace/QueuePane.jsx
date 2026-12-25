@@ -6,23 +6,25 @@ import {
 import { cn } from "../lib/utils";
 import {
   formatRelative, initialsOf, isProcessed, lowRisk, maskSensitive, operationalState, policyState, slaState,
-  teamOptions, urgencyOrder
+  teamOptions
 } from "../lib/tickets";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 
-export const EMPTY_FILTERS = { review: false, high: false, sla: false, unassigned: false, assignee: "all", channel: "all", urgency: "all", team: "all" };
+export const EMPTY_FILTERS = { review: false, sla: false, unassigned: false, assignee: "all", channel: "all", urgency: "all", team: "all" };
+const isOpen = (ticket) => ticket.lifecycle?.state !== "resolved";
 const isUnassigned = (ticket) => !ticket.lifecycle?.assigned_to && !ticket.assignee;
 
 export function filterTickets(tickets, query, filters, now) {
   const needle = query.trim().toLowerCase();
+  const openOnly = filters.review || filters.sla || filters.unassigned || filters.assignee !== "all";
   return tickets.filter((ticket) => {
+    if (openOnly && !isOpen(ticket)) return false;
     const text = `${ticket.id} ${ticket.customer.name} ${ticket.message} ${ticket.intent}`.toLowerCase();
     return (!needle || text.includes(needle))
       && (!filters.review || policyState(ticket) === "mandatory")
-      && (!filters.high || ["critical", "high"].includes(ticket.urgency))
       && (!filters.sla || Boolean(slaState(ticket, now)))
       && (!filters.unassigned || isUnassigned(ticket))
       && (filters.assignee === "all" || ticket.lifecycle?.assigned_to === filters.assignee || ticket.assignee === filters.assignee)
@@ -33,7 +35,7 @@ export function filterTickets(tickets, query, filters, now) {
 }
 
 export function MetricsStrip({ tickets, filters, onFilter, now }) {
-  const open = tickets.filter((ticket) => ticket.lifecycle?.state !== "resolved");
+  const open = tickets.filter(isOpen);
   const views = [
     { key: "all", label: "All conversations", icon: Inbox, value: tickets.length },
     { key: "review", label: "Needs review", icon: UserRoundCheck, value: open.filter((ticket) => policyState(ticket) === "mandatory").length },
@@ -113,12 +115,11 @@ function FilterChip({ label, value, options, onChange }) {
 export default function QueuePane({ tickets, totalCount, now, selectedId, onSelect, loading, loadError, onRetry, query, onQuery, filters, onFilters, selectedIds = [], onToggle, onSelectAll, onBulkApprove, onBulkRoute, bulkLoading, scrollRef }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sort, setSort] = useState("priority");
-  const sortedTickets = useMemo(() => [...tickets].sort((a, b) => sort === "newest"
-    ? a.minutesAgo - b.minutesAgo
-    : sort === "oldest"
-      ? b.minutesAgo - a.minutesAgo
-      : urgencyOrder[a.urgency] - urgencyOrder[b.urgency] || b.minutesAgo - a.minutesAgo), [tickets, sort]);
-  const filterCount = [filters.high, filters.assignee !== "all", filters.channel !== "all", filters.urgency !== "all", filters.team !== "all"].filter(Boolean).length;
+  const sortedTickets = useMemo(() => {
+    if (sort === "priority") return tickets;
+    return [...tickets].sort((a, b) => sort === "newest" ? a.minutesAgo - b.minutesAgo : b.minutesAgo - a.minutesAgo);
+  }, [tickets, sort]);
+  const filterCount = [filters.assignee !== "all", filters.channel !== "all", filters.urgency !== "all", filters.team !== "all"].filter(Boolean).length;
   const reset = () => { onQuery(""); onFilters(EMPTY_FILTERS); };
   const allSelected = tickets.length > 0 && tickets.every((ticket) => selectedIds.includes(ticket.id));
   const selected = tickets.filter((ticket) => selectedIds.includes(ticket.id));

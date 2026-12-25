@@ -97,7 +97,7 @@ export default function CaseDetail({
   } else if (resolved) {
     primaryActions = <p><CheckCircle2 className="inline size-4" /> This case is resolved. A new customer message will reopen it.</p>;
   } else if (handled) {
-    primaryActions = <><p>{handledCopy[lifecycleState]}</p><Button disabled={actionLoading} onClick={() => onResolve(ticket.id)}><CheckCircle2 className="size-4" />Mark resolved</Button></>;
+    primaryActions = <>{!ticket.deliveryNote && <p>{handledCopy[lifecycleState]}</p>}<Button disabled={actionLoading} onClick={() => onResolve(ticket.id)}><CheckCircle2 className="size-4" />Mark resolved</Button></>;
   } else if (guardrail && !canOverride) {
     primaryActions = <><p>A guardrail flagged this case. Only the assigned specialist or a manager can approve a reply.</p><Button disabled={actionLoading} onClick={() => onEscalate(ticket.id, draft)} variant="outline"><Users className="size-4" />Assign to specialist</Button></>;
   } else {
@@ -118,8 +118,8 @@ export default function CaseDetail({
           {sla && <Badge variant={sla.overdue ? "strong" : "outline"}><Timer className="size-3" />{sla.label}</Badge>}
           <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="More case actions"><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => navigator.clipboard?.writeText(`${window.location.origin}/app?case=${encodeURIComponent(ticket.id)}`)}>Copy case link</DropdownMenuItem>
-            {ticket.lifecycle?.assigned_to && <DropdownMenuItem onSelect={() => onAssign(ticket.id, null, ticket.lifecycle.assigned_to)}>Release ownership</DropdownMenuItem>}
-            {isProcessed(ticket) && !resolved && <DropdownMenuItem onSelect={() => onResolve(ticket.id)}>Mark resolved</DropdownMenuItem>}
+            {ticket.lifecycle?.assigned_to && <DropdownMenuItem disabled={actionLoading} onSelect={() => onAssign(ticket.id, null, ticket.lifecycle.assigned_to)}>Release ownership</DropdownMenuItem>}
+            {isProcessed(ticket) && !resolved && <DropdownMenuItem disabled={actionLoading} onSelect={() => onResolve(ticket.id)}>Mark resolved</DropdownMenuItem>}
           </DropdownMenuContent></DropdownMenu>
         </div>
       </header>

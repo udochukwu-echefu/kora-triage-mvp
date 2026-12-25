@@ -90,11 +90,7 @@ async def execute_proof_run(
                     policy_tenant_id=principal.tenant_id,
                     simulate_automation=True,
                 )
-                expected = (
-                    {key: value for key, value in case.expected.model_dump(mode="json").items()}
-                    if case.expected
-                    else None
-                )
+                expected = case.expected.model_dump(mode="json") if case.expected else None
                 rows[index] = {
                     "case_id": case.case_id,
                     "language": case.language,
@@ -127,7 +123,7 @@ async def execute_proof_run(
             )
 
     await asyncio.gather(*(run_case(index, case) for index, case in enumerate(cases)))
-    report = proof_report([row for row in rows if row], auto_threshold=automation["auto_approve_threshold"])
+    report = proof_report([row for row in rows if row])
     report["simulated_thresholds"] = {
         "auto_approve_threshold": automation["auto_approve_threshold"],
         "mandatory_review_threshold": automation["mandatory_review_threshold"],

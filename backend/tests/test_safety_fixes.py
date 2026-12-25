@@ -60,6 +60,7 @@ def triaged_case(
     database: Database,
     *,
     escalated: bool = False,
+    eligible: bool = False,
     response: str = "Hello Chika, Account Support will review your access request.",
     event: str = "event-1",
 ) -> dict:
@@ -75,13 +76,17 @@ def triaged_case(
         provider="postmark",
         tenant_id="tenant-demo",
     )
+    automation = (
+        {"eligible": True, "reason": "Eligible", "code": "eligible"}
+        if eligible else {"eligible": False, "reason": "Human review required.", "code": "disabled"}
+    )
     database.add_audit(
         case_id=case["case_id"],
         customer_id=case["customer_id"],
         event_type="triage",
         model="fake",
         request={},
-        decision={"response": response, "automation": {"eligible": False, "reason": "Human review required.", "code": "disabled"}},
+        decision={"response": response, "automation": automation},
         guardrails={"escalated": escalated, "reason": "Fraud report" if escalated else None},
     )
     database.set_lifecycle(case["case_id"], "review_required" if escalated else "triaged")
@@ -166,7 +171,7 @@ def test_escalated_case_needs_assigned_specialist_or_manager_and_a_note(database
 
 
 def test_bulk_approval_still_never_overrides_a_guardrail(database):
-    case = triaged_case(database, escalated=True)
+    case = triaged_case(database, escalated=True, eligible=True)
     with pytest.raises(HTTPException) as error:
         case_actions.approve(
             case["case_id"],
@@ -174,6 +179,7 @@ def test_bulk_approval_still_never_overrides_a_guardrail(database):
             MANAGER,
         )
     assert error.value.status_code == 409
+    assert "A guardrail blocked this case" in error.value.detail
 
 
 def test_any_open_case_can_be_resolved_once(database):
@@ -241,6 +247,8 @@ def test_customer_name_is_removed_from_message_text():
         "Please confirm your PIN so we can help.",
         "Kindly send your BVN.",
         "Reply with your card number and CVV.",
+        "Never share your PIN, but please send your OTP.",
+        "Confirm the last four digits of your card number and send the full card number.",
         "Share your login details and we will fix it.",
     ],
 )
@@ -254,6 +262,7 @@ def test_requests_for_secrets_are_detected(draft):
         "For your security, never share your PIN or OTP with anyone.",
         "Please confirm the last four digits of the card so we can find the debit.",
         "We will contact you once the review is complete.",
+        "Please confirm the last four digits of your card number.",
     ],
 )
 def test_safe_replies_are_not_flagged(draft):

@@ -1,5 +1,4 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { Check } from "lucide-react";
 import { cn } from "../../lib/utils";
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
@@ -23,13 +22,4 @@ export function DropdownMenuContent({ className, sideOffset = 6, ...props }) {
 
 export function DropdownMenuItem({ className, children, ...props }) {
   return <DropdownMenuPrimitive.Item className={cn("flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-[10px] px-3 py-2.5 text-[14px] font-semibold outline-none data-[disabled]:pointer-events-none data-[highlighted]:bg-selected data-[disabled]:opacity-45", className)} {...props}>{children}</DropdownMenuPrimitive.Item>;
-}
-
-export function DropdownMenuCheckboxItem({ className, children, checked, ...props }) {
-  return (
-    <DropdownMenuPrimitive.CheckboxItem checked={checked} className={cn("relative flex min-h-11 cursor-pointer select-none items-center rounded-[10px] py-2.5 pl-9 pr-3 text-[14px] font-semibold outline-none data-[highlighted]:bg-selected", className)} {...props}>
-      <span className="absolute left-2.5"><DropdownMenuPrimitive.ItemIndicator><Check className="size-3.5" /></DropdownMenuPrimitive.ItemIndicator></span>
-      {children}
-    </DropdownMenuPrimitive.CheckboxItem>
-  );
 }

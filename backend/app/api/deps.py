@@ -75,15 +75,12 @@ def write_rate_limit(request: Request) -> None:
     limiter.check(f"write:{client_key(request, settings)}", settings.write_requests_per_minute)
 
 
-def consume_ai_budget(units: int = 1) -> bool:
+def consume_ai_budget() -> bool:
     """Daily model-call budget for the public demo, where everyone is a manager."""
     if settings.auth_mode != "demo":
         return True
     day = datetime.now(UTC).date().isoformat()
-    return all(
-        database.consume_quota(f"demo-ai:{day}", settings.demo_daily_ai_limit)
-        for _ in range(units)
-    )
+    return database.consume_quota(f"demo-ai:{day}", settings.demo_daily_ai_limit)
 
 
 def require_ai_budget() -> None:

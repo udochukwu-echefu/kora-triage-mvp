@@ -10,7 +10,6 @@ from ...schemas import (
     CaseAssignmentRequest,
     CaseNoteRequest,
     CaseTriageRequest,
-    CustomerContext,
     TriageRequest,
     TriageResult,
 )
@@ -42,18 +41,7 @@ async def triage(
     service = deps.get_service()
     require_ai_budget()
     # Content always comes from the stored case, never from the browser.
-    canonical_request = TriageRequest(
-        case_id=ticket["id"],
-        channel=ticket["channel"],
-        message=ticket["message"],
-        subject=ticket.get("subject"),
-        customer=CustomerContext(
-            customer_id=ticket["customerId"],
-            name=ticket["customer"]["name"],
-            previous_context=ticket["customer"].get("previousContext", ""),
-            notes=ticket["customer"].get("notes", [])[:20],
-        ),
-    )
+    canonical_request = TriageRequest.from_ticket(ticket)
     try:
         return await service.triage(canonical_request, tenant_id=principal.tenant_id)
     except RateLimitError as error:
@@ -109,51 +97,51 @@ def assign_case(
     principal: Principal = Depends(current_principal),
     _: None = Depends(write_rate_limit),
 ) -> dict:
-    ticket = deps.database.support_ticket(case_id, principal.tenant_id)
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Case not found.")
-    assignee = action.assignee
-    claiming_self = assignee == "me"
-    if claiming_self:
-        assignee = principal.display_name
-    try:
-        lifecycle = deps.database.claim_case(
+    with deps.database.transaction():
+        ticket = deps.database.support_ticket(case_id, principal.tenant_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Case not found.")
+        assignee = action.assignee
+        claiming_self = assignee == "me"
+        expected = action.expected_assignee
+        if claiming_self:
+            assignee = principal.display_name
+            if expected is None:
+                expected = "__unassigned__"
+        try:
+            lifecycle = deps.database.claim_case(
+                case_id,
+                tenant_id=principal.tenant_id,
+                assignee=assignee,
+                expected_assignee=expected,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Case ownership changed. It is currently assigned to {error}.",
+            ) from error
+        deps.database.update_support_ticket_fields(
             case_id,
-            tenant_id=principal.tenant_id,
-            assignee=assignee,
-            expected_assignee=(
-                "__unassigned__"
-                if claiming_self and action.expected_assignee is None
-                else action.expected_assignee
-            ),
+            {
+                "assignee": assignee,
+                "status": f"Assigned to {assignee}" if assignee else "Unassigned",
+            },
+            principal.tenant_id,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-    except RuntimeError as error:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Case ownership changed. It is currently assigned to {error}.",
-        ) from error
-    deps.database.update_support_ticket_fields(
-        case_id,
-        {
-            "assignee": assignee,
-            "status": f"Assigned to {assignee}" if assignee else "Unassigned",
-        },
-        principal.tenant_id,
-    )
-    deps.database.add_audit(
-        case_id=case_id,
-        customer_id=ticket["customerId"],
-        event_type="case_assignment_changed",
-        model=None,
-        request={"expected_assignee": action.expected_assignee},
-        decision={"assignee": assignee},
-        guardrails={"collision_checked": action.expected_assignee is not None},
-        actor=principal.display_name,
-        tenant_id=principal.tenant_id,
-    )
-    return {"case_id": case_id, "assignee": assignee, "lifecycle": lifecycle}
+        deps.database.add_audit(
+            case_id=case_id,
+            customer_id=ticket["customerId"],
+            event_type="case_assignment_changed",
+            model=None,
+            request={"expected_assignee": action.expected_assignee},
+            decision={"assignee": assignee},
+            guardrails={"collision_checked": expected is not None},
+            actor=principal.display_name,
+            tenant_id=principal.tenant_id,
+        )
+        return {"case_id": case_id, "assignee": assignee, "lifecycle": lifecycle}
 
 
 @router.get("/api/cases/{case_id}/notes")

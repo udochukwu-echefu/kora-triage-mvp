@@ -19,13 +19,19 @@ class SlidingWindowLimiter:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._expires: dict[str, float] = {}
+        self._next_sweep = 0.0
         self._lock = threading.Lock()
 
     def check(self, key: str, limit: int, window_seconds: float = 60) -> None:
         if limit <= 0:
             return
-        now = self._clock()
         with self._lock:
+            now = self._clock()
+            if now >= self._next_sweep:
+                for expired in [k for k, end in self._expires.items() if end <= now]:
+                    del self._expires[expired], self._hits[expired]
+                self._next_sweep = now + 60
             hits = self._hits[key]
             while hits and now - hits[0] >= window_seconds:
                 hits.popleft()
@@ -37,10 +43,12 @@ class SlidingWindowLimiter:
                     headers={"Retry-After": str(retry_after)},
                 )
             hits.append(now)
+            self._expires[key] = now + window_seconds
 
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
+            self._expires.clear()
 
 
 def client_key(request: Request, settings: Settings) -> str:

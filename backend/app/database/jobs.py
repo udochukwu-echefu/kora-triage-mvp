@@ -73,6 +73,16 @@ class JobRepository(SQLiteStore):
         item["payload"] = json.loads(item.pop("payload_json"))
         return item
 
+    def mark_dispatch(self, job: dict, started: bool) -> bool:
+        """Commit the send boundary before I/O. A reclaimed worker must never resend blindly."""
+        with self.connect() as connection:
+            return connection.execute(
+                "UPDATE delivery_job SET payload_json = json_set(payload_json, '$.dispatch_started', ?) "
+                "WHERE id = ? AND status = 'running' AND attempts = ? "
+                "AND coalesce(json_extract(payload_json, '$.dispatch_started'), 0) != ?",
+                (int(started), job["id"], job["attempts"], int(started)),
+            ).rowcount == 1
+
     def finish_job(self, job_id: int) -> None:
         with self.connect() as connection:
             connection.execute(

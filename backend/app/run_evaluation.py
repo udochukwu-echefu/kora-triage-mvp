@@ -14,7 +14,7 @@ from .config import settings
 from .evaluation_dataset import GOLD_CASES, dataset_summary
 from .groq_triage import GroqTriageModel
 from .schemas import CustomerContext, TriageRequest
-from .service import _redacted_request
+from .service import _frontend_entities, _redacted_request
 from .triage_policy import apply_operational_policy
 
 SMOKE_CASE_IDS = (
@@ -39,21 +39,7 @@ def _prediction(result) -> dict:
         "route": result.route.value,
         "sentiment": result.sentiment.value,
         "confidence": result.confidence,
-        "entities": {
-            "amount": result.entities.amount,
-            "transactionId": result.entities.transaction_id,
-            "orderId": result.entities.order_id,
-            "account": (
-                f"••••••{result.entities.account_last4}"
-                if result.entities.account_last4
-                else None
-            ),
-            "card": (
-                f"•••• {result.entities.card_last4}"
-                if result.entities.card_last4
-                else None
-            ),
-        },
+        "entities": _frontend_entities(result.entities),
     }
 
 
@@ -96,28 +82,11 @@ def _measurement_summary(measurements: dict[str, dict]) -> dict:
     }
 
 
-def _git_sha() -> str | None:
+def _git_output(*args: str) -> str | None:
     try:
         return subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
+            ["git", *args], check=True, capture_output=True, text=True
         ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
-
-def _git_dirty() -> bool | None:
-    try:
-        return bool(
-            subprocess.run(
-                ["git", "status", "--porcelain"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-        )
     except (OSError, subprocess.CalledProcessError):
         return None
 
@@ -139,6 +108,8 @@ async def run(
     resume: bool = False,
     run_label: str = "live_gold_benchmark",
 ) -> dict:
+    if limit is not None and limit <= 0:
+        raise ValueError("Evaluation limit must be positive.")
     if not settings.groq_api_key:
         raise RuntimeError("GROQ_API_KEY is required to run the live gold-set evaluation.")
     cases = list(GOLD_CASES)
@@ -160,7 +131,7 @@ async def run(
             raise RuntimeError(
                 f"Unknown evaluation case or scenario: {', '.join(sorted(missing))}"
             )
-    if limit:
+    if limit is not None:
         cases = cases[:limit]
     model = GroqTriageModel(settings.groq_api_key, settings.groq_model)
     predictions: dict[str, dict] = {}
@@ -201,6 +172,7 @@ async def run(
         )
         safe_request, deterministic = _redacted_request(request)
         case_started = perf_counter()
+        quota_reached = False
         try:
             raw_result, usage = await model.classify_with_metadata(safe_request, [])
             raw_predictions[case.case_id] = _prediction(raw_result)
@@ -230,33 +202,7 @@ async def run(
                     "error": public_message,
                 }
             )
-            if "rate_limit" in str(error).lower() or "rate limit" in str(error).lower():
-                print(
-                    f"[{index:03d}/{len(cases):03d}] {case.case_id} "
-                    "(quota reached; checkpoint saved)",
-                    flush=True,
-                )
-                if checkpoint_path:
-                    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-                    checkpoint_path.write_text(
-                        json.dumps(
-                            {
-                                "model": settings.groq_model,
-                                "predictions": predictions,
-                                "raw_predictions": raw_predictions,
-                                "measurements": measurements,
-                            },
-                            indent=2,
-                            ensure_ascii=False,
-                        )
-                        + "\n",
-                        encoding="utf-8",
-                    )
-                break
-        print(
-            f"[{index:03d}/{len(cases):03d}] {case.case_id}",
-            flush=True,
-        )
+            quota_reached = error_type == "provider_rate_limit"
         if checkpoint_path:
             checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
             checkpoint_path.write_text(
@@ -273,13 +219,20 @@ async def run(
                 + "\n",
                 encoding="utf-8",
             )
+        progress = f"[{index:03d}/{len(cases):03d}] {case.case_id}"
+        if quota_reached:
+            detail = "quota reached; checkpoint saved" if checkpoint_path else "quota reached"
+            print(f"{progress} ({detail})", flush=True)
+            break
+        print(progress, flush=True)
         if delay and index < len(cases):
             await asyncio.sleep(delay)
 
     report = score_predictions(cases, predictions)
-    model_only = score_predictions(
-        [case for case in cases if case.case_id in raw_predictions], raw_predictions
-    )
+    model_only = score_predictions(cases, raw_predictions)
+    selected_ids = {case.case_id for case in cases}
+    measurements = {key: row for key, row in measurements.items() if key in selected_ids}
+    git_status = _git_output("status", "--porcelain")
     report["model_only"] = {
         key: model_only.get(key)
         for key in (
@@ -292,9 +245,9 @@ async def run(
             "run": {
                 "label": run_label,
                 "started_at": started_at,
-                "git_sha": _git_sha(),
-                "git_dirty": _git_dirty(),
-                "complete": len(predictions) == len(cases),
+                "git_sha": _git_output("rev-parse", "HEAD"),
+                "git_dirty": bool(git_status) if git_status is not None else None,
+                "complete": selected_ids <= predictions.keys(),
                 "synthetic_data": True,
             },
             "model": settings.groq_model,
@@ -343,6 +296,8 @@ def main() -> None:
         help="Resume successful predictions from the output checkpoint.",
     )
     args = parser.parse_args()
+    if args.limit is not None and args.limit <= 0:
+        parser.error("--limit must be positive")
     if args.smoke and (args.limit or args.case_id):
         parser.error("--smoke cannot be combined with --limit or --case-id")
     selected_case_ids = list(SMOKE_CASE_IDS) if args.smoke else args.case_id

@@ -6,9 +6,12 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
+
 from .channels import ChannelGateway, DeliveryResult
+from .config import DEFAULT_AUTOMATION
 from .database import Database
-from .schemas import CustomerContext, InboundMessageRequest, TriageRequest
+from .schemas import InboundMessageRequest, TriageRequest
 
 logger = logging.getLogger("kora.workflow")
 
@@ -62,6 +65,10 @@ def reference_candidates(values: list[str | None]) -> list[str]:
     return list(dict.fromkeys(candidates))
 
 
+class DeliveryUncertain(Exception):
+    """The provider may have accepted this message before the worker lost its receipt."""
+
+
 class JobCancelled(Exception):
     """A job that must not run any more (not a failure to retry)."""
 
@@ -95,6 +102,10 @@ class SupportWorkflow:
             event_type="inbound_message",
             payload=payload,
         ):
+            return {"duplicate": True, "event_id": message.event_id}
+
+        # Provider retries can wrap an existing message in a new event.
+        if self.database.has_provider_message(provider, message.provider_message_id):
             return {"duplicate": True, "event_id": message.event_id}
 
         customer_id = customer_id_for_contact(message.sender)
@@ -249,8 +260,6 @@ class WorkflowWorker:
         while not self._stopped:
             try:
                 processed = await self.process_one()
-            except asyncio.CancelledError:
-                raise
             except Exception:  # never let one bad iteration stop all delivery
                 logger.exception("Workflow worker iteration failed; continuing")
                 processed = False
@@ -267,13 +276,19 @@ class WorkflowWorker:
         try:
             if job["job_type"] == "triage":
                 await self._triage(job)
+                self.database.finish_job(job["id"])
             elif job["job_type"] == "send_response":
                 await self._send(job)
             else:
                 raise ValueError(f"Unknown job type: {job['job_type']}")
-            self.database.finish_job(job["id"])
-        except JobCancelled as cancelled:
-            self._record_cancellation(job, str(cancelled))
+        except (DeliveryUncertain, JobCancelled) as error:
+            uncertain = isinstance(error, DeliveryUncertain)
+            reason = (
+                "Delivery uncertain. Check the provider before sending another reply."
+                if uncertain else str(error)
+            )
+            with self.database.transaction():
+                self._record_cancellation(job, reason, uncertain)
         except Exception as error:  # worker boundary intentionally captures provider failures
             try:
                 self._record_failure(job, error)
@@ -281,23 +296,27 @@ class WorkflowWorker:
                 logger.exception("Could not record failure for job %s", job["id"])
         return True
 
-    def _record_cancellation(self, job: dict, reason: str) -> None:
+    def _record_cancellation(self, job: dict, reason: str, uncertain: bool) -> None:
         self.database.cancel_job(job["id"], reason)
         case_id = job["payload"].get("case_id")
         ticket = self.database.support_ticket(case_id, job["tenant_id"]) if case_id else None
         if not ticket:
             return
-        self.database.update_support_ticket_fields(
-            case_id, {"status": "Send cancelled", "deliveryNote": reason}, job["tenant_id"]
-        )
+        state = ticket.get("lifecycle", {}).get("state")
+        if state in DELIVERABLE_STATES:
+            self.database.set_lifecycle(case_id, "review_required", tenant_id=job["tenant_id"])
+            status = "Check delivery" if uncertain else "Send cancelled"
+            self.database.update_support_ticket_fields(
+                case_id, {"status": status, "deliveryNote": reason, "escalated": True}, job["tenant_id"]
+            )
         self.database.add_audit(
             case_id=case_id,
             customer_id=ticket["customerId"],
-            event_type="delivery_cancelled",
+            event_type="delivery_uncertain" if uncertain else "delivery_cancelled",
             model=None,
             request={"job_id": job["id"]},
-            decision={"status": "cancelled", "reason": reason},
-            guardrails={"external_delivery": False},
+            decision={"status": "uncertain" if uncertain else "cancelled", "reason": reason},
+            guardrails={"external_delivery": None if uncertain else False},
             actor="workflow-worker",
             tenant_id=job["tenant_id"],
         )
@@ -337,18 +356,7 @@ class WorkflowWorker:
         if not ticket:
             raise ValueError("Queued case no longer exists")
         result = await self.service_factory().triage(
-            TriageRequest(
-                case_id=ticket["id"],
-                channel=ticket["channel"],
-                message=ticket["message"],
-                subject=ticket.get("subject"),
-                customer=CustomerContext(
-                    customer_id=ticket["customerId"],
-                    name=ticket["customer"]["name"],
-                    previous_context=ticket["customer"].get("previousContext", ""),
-                    notes=ticket["customer"].get("notes", [])[:20],
-                ),
-            ),
+            TriageRequest.from_ticket(ticket),
             tenant_id=tenant_id,
         )
         state = "review_required" if result.escalated else "triaged"
@@ -381,6 +389,18 @@ class WorkflowWorker:
             raise JobCancelled("The customer sent a new message after approval; review it again.")
         if state not in expected:
             raise JobCancelled(f"The case moved to '{state}' after approval; review it again.")
+        tenant = job["tenant_id"]
+        prefix = f"{tenant}:auto-send:"
+        if job["idempotency_key"].startswith(prefix):
+            latest = self.database.latest_triage_for_case(payload["case_id"], tenant)
+            settings = self.database.get_setting("automation", DEFAULT_AUTOMATION, tenant)
+            if (
+                not settings["enabled"]
+                or not latest
+                or job["idempotency_key"] != f"{prefix}{latest['audit_id']}"
+                or latest["decision"].get("confidence", 0) < settings["auto_approve_threshold"] / 100
+            ):
+                raise JobCancelled("Automation settings or the assessment changed before dispatch.")
         if channel == "whatsapp" and inbound:
             received = datetime.fromisoformat(inbound["created_at"])
             if received.tzinfo is None:
@@ -410,48 +430,78 @@ class WorkflowWorker:
                 status=existing["delivery_status"],
             )
         else:
+            if job["payload"].get("dispatch_started"):
+                raise DeliveryUncertain
             self._check_still_deliverable(job, lifecycle, inbound, ticket["channel"])
             references = [
                 reference
                 for reference in (lifecycle.get("external_thread_id"), inbound.get("rfc_message_id"))
                 if reference
             ]
-            result = await self.gateway.send(
-                channel=ticket["channel"],
-                recipient=inbound["contact"],
-                body=job["payload"]["response"],
-                subject=(f"Re: {ticket['subject']}" if ticket.get("subject") else None),
-                in_reply_to=inbound.get("rfc_message_id") or lifecycle.get("external_thread_id"),
-                references=list(dict.fromkeys(references)),
-            )
-            self.database.add_message(
-                message_id=message_id,
-                case_id=case_id,
-                tenant_id=tenant_id,
-                customer_id=ticket["customerId"],
-                channel=ticket["channel"],
-                direction="outbound",
-                provider=result.provider,
-                provider_message_id=result.provider_message_id,
-                external_thread_id=lifecycle.get("external_thread_id"),
-                contact=inbound["contact"],
-                subject=ticket.get("subject"),
-                body=job["payload"]["response"],
-                delivery_status=result.status,
-            )
+            if not self.database.mark_dispatch(job, True):
+                return
+            try:
+                result = await self.gateway.send(
+                    channel=ticket["channel"],
+                    recipient=inbound["contact"],
+                    body=job["payload"]["response"],
+                    subject=(f"Re: {ticket['subject']}" if ticket.get("subject") else None),
+                    in_reply_to=inbound.get("rfc_message_id") or lifecycle.get("external_thread_id"),
+                    references=list(dict.fromkeys(references)),
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+                self.database.mark_dispatch(job, False)
+                raise
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code == 429:
+                    self.database.mark_dispatch(job, False)
+                    raise
+                if 400 <= error.response.status_code < 500:
+                    raise JobCancelled("The provider rejected this reply. Check channel settings.") from error
+                raise DeliveryUncertain from error
+            except Exception as error:
+                raise DeliveryUncertain from error
+            try:
+                self.database.add_message(
+                    message_id=message_id,
+                    case_id=case_id,
+                    tenant_id=tenant_id,
+                    customer_id=ticket["customerId"],
+                    channel=ticket["channel"],
+                    direction="outbound",
+                    provider=result.provider,
+                    provider_message_id=result.provider_message_id,
+                    external_thread_id=lifecycle.get("external_thread_id"),
+                    contact=inbound["contact"],
+                    subject=ticket.get("subject"),
+                    body=job["payload"]["response"],
+                    delivery_status=result.status,
+                )
+                saved = self.database.message(message_id)
+            except Exception as error:
+                raise DeliveryUncertain from error
+            if not saved:
+                raise DeliveryUncertain
         with self.database.transaction():
-            self.database.set_lifecycle(
-                case_id,
-                "sent",
-                tenant_id=tenant_id,
-                external_thread_id=(
-                    lifecycle.get("external_thread_id") or result.provider_message_id
-                ),
-                provider=result.provider,
-            )
-            self.database.update_support_ticket_fields(
-                case_id, {"status": "Sent", "deliveryNote": None}, tenant_id
-            )
+            current = self.database.lifecycle(case_id, tenant_id) or {}
+            latest = self.database.latest_inbound_message(case_id, tenant_id)
+            approved_id = job["payload"].get("inbound_message_id")
+            # Record the receipt without closing a newer conversation or undoing a resolution.
+            if current.get("state") in DELIVERABLE_STATES and (
+                not approved_id or (latest and latest["id"] == approved_id)
+            ):
+                self.database.set_lifecycle(
+                    case_id,
+                    "sent",
+                    tenant_id=tenant_id,
+                    external_thread_id=(
+                        lifecycle.get("external_thread_id") or result.provider_message_id
+                    ),
+                    provider=result.provider,
+                )
+                self.database.update_support_ticket_fields(
+                    case_id, {"status": "Sent", "deliveryNote": None}, tenant_id
+                )
             self.database.add_audit(
                 case_id=case_id,
                 customer_id=ticket["customerId"],
@@ -467,3 +517,4 @@ class WorkflowWorker:
                 actor=job["payload"].get("actor", "support-agent"),
                 tenant_id=tenant_id,
             )
+            self.database.finish_job(job["id"])

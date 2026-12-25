@@ -34,6 +34,7 @@ def eligible_inputs() -> dict:
         ({"response": "We have refunded the payment."}, "unsupported_action"),
         ({"required_information_complete": False}, "incomplete_information"),
         ({"delivery_available": False}, "delivery"),
+        ({"confidence": 0.7999999999999999, "threshold": 80}, "confidence"),
         ({"confidence": 0.9499}, "confidence"),
     ],
 )

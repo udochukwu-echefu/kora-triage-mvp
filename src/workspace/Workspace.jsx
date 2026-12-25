@@ -57,7 +57,7 @@ export default function Workspace() {
   const [backend, setBackend] = useState({ state: "checking", configured: false });
   const [now, setNow] = useState(() => Date.now());
   const [aiLoadingId, setAiLoadingId] = useState(null);
-  const [actionLoadingId, setActionLoadingId] = useState(null);
+  const [pendingActions, setPendingActions] = useState([]);
   const [auditItems, setAuditItems] = useState([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [memoryItems, setMemoryItems] = useState([]);
@@ -83,9 +83,8 @@ export default function Workspace() {
   const memoryRequestId = useRef(0);
   const conversationRequestId = useRef(0);
   const linkedCaseId = useRef(new URLSearchParams(window.location.search).get("case"));
-  const linkedCaseHandled = useRef(false);
 
-  const notify = useCallback((message, tone = "success") => setToast({ message, tone, id: Date.now() }), []);
+  const notify = useCallback((message, tone = "success") => setToast({ message, tone }), []);
   const notifyError = useCallback((error, fallback) => notify(error?.message || fallback, "error"), [notify]);
   const dismissToast = useCallback(() => setToast(null), []);
   const isManager = ["support_manager", "admin"].includes(currentUser?.role);
@@ -113,11 +112,9 @@ export default function Workspace() {
       const user = await getCurrentUser();
       setCurrentUser(user);
       setAuth({ state: "signed-in", error: "" });
-      return true;
     } catch (error) {
       setAuth({ state: "signed-out", error: error.status === 401 ? (getToken() ? "That access token was not accepted." : "") : error.message });
       setLoading(false);
-      return false;
     }
   }, []);
 
@@ -132,7 +129,13 @@ export default function Workspace() {
   const refreshCases = useCallback(async ({ quiet = false } = {}) => {
     try {
       const result = await getCases();
-      setTickets(result.items || []);
+      const items = result.items || [];
+      setTickets(items);
+      if (linkedCaseId.current && items.some((item) => item.id === linkedCaseId.current)) {
+        setSelectedId(linkedCaseId.current);
+        setMobileCaseOpen(true);
+      }
+      linkedCaseId.current = null;
       setLoadError("");
     } catch (error) {
       if (!quiet) setLoadError(error.message || "Could not load conversations.");
@@ -243,15 +246,6 @@ export default function Workspace() {
   useEffect(() => {
     if (visibleTickets.length && !visibleTickets.some((ticket) => ticket.id === selectedId)) setSelectedId(visibleTickets[0].id);
   }, [visibleTickets, selectedId]);
-  useEffect(() => {
-    if (linkedCaseHandled.current || loading) return;
-    const linkedTicket = tickets.find((ticket) => ticket.id === linkedCaseId.current);
-    if (linkedTicket) {
-      setSelectedId(linkedTicket.id);
-      setMobileCaseOpen(true);
-    }
-    linkedCaseHandled.current = true;
-  }, [loading, tickets]);
   const selectedTicket = liveTickets.find((ticket) => ticket.id === selectedId) || null;
   useEffect(() => {
     if (backend.state === "online" && auth.state === "signed-in" && selectedTicket) {
@@ -272,14 +266,15 @@ export default function Workspace() {
 
   const patchTicket = (id, patch) => setTickets((items) => items.map((ticket) => ticket.id === id ? { ...ticket, ...(typeof patch === "function" ? patch(ticket) : patch) } : ticket));
   const withAction = async (id, work, fallback) => {
-    setActionLoadingId(id);
+    if (pendingActions.includes(id)) return null;
+    setPendingActions((ids) => [...ids, id]);
     try {
       return await work();
     } catch (error) {
       notifyError(error, fallback);
       return null;
     } finally {
-      setActionLoadingId(null);
+      setPendingActions((ids) => ids.filter((pending) => pending !== id));
     }
   };
 
@@ -530,7 +525,7 @@ export default function Workspace() {
             <MetricsStrip tickets={liveTickets} filters={filters} onFilter={filterQueueByPriority} now={now} />
             <div className="workspace-grid">
               <QueuePane tickets={visibleTickets} totalCount={tickets.length} now={now} selectedId={selectedId} onSelect={selectTicket} loading={loading} loadError={loadError} onRetry={() => { setLoading(true); refreshCases(); }} query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} selectedIds={selectedIds} onToggle={toggleSelected} onSelectAll={selectAll} onBulkApprove={bulkApprove} onBulkRoute={bulkRoute} bulkLoading={bulkLoading} scrollRef={queueScrollRef} />
-              {selectedTicket ? <CaseDetail ticket={selectedTicket} now={now} onApprove={approve} onEscalate={escalate} onRunAI={runLiveAI} onFeedback={saveFeedback} onResolve={resolve} onAssign={assignCase} onAddNote={saveCaseNote} onVerifyTransaction={verifyTransaction} onManualAssessment={saveHumanAssessment} onBack={returnToQueue} onSensitiveReveal={auditSensitiveReveal} aiLoading={aiLoadingId === selectedTicket.id} actionLoading={actionLoadingId === selectedTicket.id} backend={backend} integrations={integrations} memoryItems={memoryItems} memoryLoading={memoryLoading} conversation={conversation} notes={caseNotes} conversationLoading={conversationLoading} currentUser={currentUser} /> : <EmptyCaseDetail />}
+              {selectedTicket ? <CaseDetail ticket={selectedTicket} now={now} onApprove={approve} onEscalate={escalate} onRunAI={runLiveAI} onFeedback={saveFeedback} onResolve={resolve} onAssign={assignCase} onAddNote={saveCaseNote} onVerifyTransaction={verifyTransaction} onManualAssessment={saveHumanAssessment} onBack={returnToQueue} onSensitiveReveal={auditSensitiveReveal} aiLoading={aiLoadingId === selectedTicket.id} actionLoading={pendingActions.includes(selectedTicket.id)} backend={backend} integrations={integrations} memoryItems={memoryItems} memoryLoading={memoryLoading} conversation={conversation} notes={caseNotes} conversationLoading={conversationLoading} currentUser={currentUser} /> : <EmptyCaseDetail />}
             </div>
           </div>}
           <Suspense fallback={<ViewFallback />}>

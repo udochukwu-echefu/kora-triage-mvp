@@ -49,20 +49,6 @@ class Route(str, Enum):
     general_support = "General Support"
 
 
-class LifecycleStatus(str, Enum):
-    new = "new"
-    triaged = "triaged"
-    review_required = "review_required"
-    approved = "approved"
-    queued = "queued"
-    sent = "sent"
-    delivered = "delivered"
-    replied = "replied"
-    resolved = "resolved"
-    reopened = "reopened"
-    failed = "failed"
-
-
 class ExtractedEntities(RequestModel):
 
     amount: str | None
@@ -101,6 +87,21 @@ class TriageRequest(RequestModel):
     message: str = Field(min_length=1, max_length=8000)
     subject: str | None = Field(default=None, max_length=500)
     customer: CustomerContext
+
+    @classmethod
+    def from_ticket(cls, ticket: dict) -> TriageRequest:
+        return cls(
+            case_id=ticket["id"],
+            channel=ticket["channel"],
+            message=ticket["message"],
+            subject=ticket.get("subject"),
+            customer=CustomerContext(
+                customer_id=ticket["customerId"],
+                name=ticket["customer"]["name"],
+                previous_context=ticket["customer"].get("previousContext", ""),
+                notes=ticket["customer"].get("notes", [])[:20],
+            ),
+        )
 
 
 class AutomationPolicyResult(RequestModel):
@@ -141,19 +142,21 @@ class TriageResult(RequestModel):
     automation: AutomationPolicyResult
 
 
-class ActionRequest(RequestModel):
+class CaseReviewRequest(RequestModel):
+    customer_id: str = Field(min_length=1, max_length=80)
+
+
+class ActionRequest(CaseReviewRequest):
 
     actor: str = Field(default="support-agent", min_length=1, max_length=120)
-    customer_id: str = Field(min_length=1, max_length=80)
     note: str | None = Field(default=None, max_length=1000)
     response: str | None = Field(default=None, max_length=1200)
     require_automation_eligible: bool = False
 
 
-class RouteRequest(RequestModel):
+class RouteRequest(CaseReviewRequest):
 
     actor: str = Field(default="support-agent", min_length=1, max_length=120)
-    customer_id: str = Field(min_length=1, max_length=80)
     team: str = Field(pattern="^(Transfers|Fraud|Logistics|Billing|Account Support|Compliance|General Support)$")
 
 
@@ -179,10 +182,9 @@ class InboundMessageRequest(RequestModel):
     references: list[str] = Field(default_factory=list, max_length=50)
 
 
-class FeedbackRequest(RequestModel):
+class FeedbackRequest(CaseReviewRequest):
 
     actor: str = Field(default="support-agent", min_length=1, max_length=120)
-    customer_id: str = Field(min_length=1, max_length=80)
     corrected_intent: Intent | None = None
     corrected_urgency: Urgency | None = None
     corrected_route: Route | None = None
@@ -190,19 +192,10 @@ class FeedbackRequest(RequestModel):
     reason: str | None = Field(default=None, max_length=1000)
 
 
-class ResolveRequest(RequestModel):
+class ResolveRequest(CaseReviewRequest):
 
     actor: str = Field(default="support-agent", min_length=1, max_length=120)
-    customer_id: str = Field(min_length=1, max_length=80)
     resolution: str = Field(min_length=2, max_length=1000)
-
-
-class DeliveryEventRequest(RequestModel):
-
-    event_id: str = Field(min_length=1, max_length=200)
-    provider_message_id: str = Field(min_length=1, max_length=200)
-    status: str = Field(pattern="^(sent|delivered|bounced|failed)$")
-    detail: str | None = Field(default=None, max_length=1000)
 
 
 class KnowledgePolicyRequest(RequestModel):
@@ -230,15 +223,13 @@ class CaseNoteRequest(RequestModel):
     mentions: list[str] = Field(default_factory=list, max_length=20)
 
 
-class TransactionVerifyRequest(RequestModel):
+class TransactionVerifyRequest(CaseReviewRequest):
 
-    customer_id: str = Field(min_length=1, max_length=80)
     reference: str = Field(min_length=3, max_length=100)
 
 
-class ManualAssessmentRequest(RequestModel):
+class ManualAssessmentRequest(CaseReviewRequest):
 
-    customer_id: str = Field(min_length=1, max_length=80)
     intent: Intent
     urgency: Urgency
     route: Route

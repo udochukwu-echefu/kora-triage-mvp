@@ -16,11 +16,7 @@ class DeliveryResult:
 
 
 class ChannelGateway:
-    """Provider-neutral outbound gateway.
-
-    Demo mode records a deterministic delivery receipt without contacting an external
-    service. Live mode requires the channel-specific credentials.
-    """
+    """Simulate delivery in demo mode and dispatch only in explicit live mode."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -65,6 +61,8 @@ class ChannelGateway:
                 provider_message_id=f"demo-{channel}-{uuid4().hex}",
                 status="sent",
             )
+        if self.settings.channel_mode != "live":
+            raise ValueError("Invalid channel mode")
         if channel == "email":
             return await self._send_postmark(
                 recipient=recipient,

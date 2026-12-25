@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+ENTITY_FIELDS = ("amount", "transactionId", "orderId", "account", "card")
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,7 @@ def _scenario(
             intent=intent,
             urgency=urgency,
             route=route,
-            entities=entities,
+            entities=dict.fromkeys(ENTITY_FIELDS) | entities,
             subject=subject,
         )
         for index, message in enumerate(messages)
@@ -66,9 +69,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦45,000",
             "transactionId": "TRX-110284",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -89,9 +89,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "NGN 280,000",
             "transactionId": "TRX-772910",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -111,9 +108,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦3,500",
             "transactionId": "TRX-330041",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -133,9 +127,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦12,600",
             "transactionId": "PAY-508811",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -156,9 +147,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "NGN 640,000",
             "transactionId": "PAY-901122",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -178,9 +166,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦2,000",
             "transactionId": "PAY-224477",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -200,9 +185,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         route="Billing",
         entities={
             "amount": "NGN 24,500",
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
             "card": "•••• 8821",
         },
     ),
@@ -223,9 +205,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦8,999",
             "transactionId": "SUB-99012",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -245,9 +224,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         route="Billing",
         entities={
             "amount": "NGN 17,300",
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
             "card": "•••• 6140",
         },
     ),
@@ -267,9 +243,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         route="Fraud",
         entities={
             "amount": "₦155,000",
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
             "card": "•••• 4902",
         },
     ),
@@ -291,9 +264,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦72,000",
             "transactionId": "TRX-661250",
-            "orderId": None,
             "account": "••••••4410",
-            "card": None,
         },
     ),
     _scenario(
@@ -312,9 +283,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         route="Fraud",
         entities={
             "amount": "₦6,450",
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
             "card": "•••• 7708",
         },
     ),
@@ -333,11 +301,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="medium",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-18044",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -356,11 +320,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="high",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-77102",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -378,11 +338,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="low",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-33012",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -401,11 +357,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="high",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-55190",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -423,11 +375,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="high",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-90914",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -446,11 +394,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="low",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-40018",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -468,11 +412,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         urgency="medium",
         route="Logistics",
         entities={
-            "amount": None,
-            "transactionId": None,
             "orderId": "ORD-73014",
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -489,13 +429,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         intent="Account access",
         urgency="high",
         route="Account Support",
-        entities={
-            "amount": None,
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
-            "card": None,
-        },
+        entities={},
     ),
     _scenario(
         key="ACCESS-02",
@@ -512,13 +446,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         intent="Account access",
         urgency="medium",
         route="Account Support",
-        entities={
-            "amount": None,
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
-            "card": None,
-        },
+        entities={},
     ),
     _scenario(
         key="VERIFY-01",
@@ -534,13 +462,7 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         intent="Account verification",
         urgency="low",
         route="Compliance",
-        entities={
-            "amount": None,
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
-            "card": None,
-        },
+        entities={},
     ),
     _scenario(
         key="REFUND-01",
@@ -560,9 +482,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "NGN 32,000",
             "transactionId": "REF-66109",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -582,9 +501,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         entities={
             "amount": "₦4,800",
             "transactionId": "REF-22017",
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
     _scenario(
@@ -604,10 +520,6 @@ _SCENARIOS: tuple[list[GoldCase], ...] = (
         route="Billing",
         entities={
             "amount": "NGN 3,500",
-            "transactionId": None,
-            "orderId": None,
-            "account": None,
-            "card": None,
         },
     ),
 )
@@ -625,14 +537,8 @@ def dataset_summary(cases: Iterable[GoldCase] = GOLD_CASES) -> dict:
         "domains": sorted({item.domain for item in items}),
         "intents": sorted({item.intent for item in items}),
         "routes": sorted({item.route for item in items}),
-        "channels": {
-            channel: sum(item.channel == channel for item in items)
-            for channel in sorted({item.channel for item in items})
-        },
-        "languages": {
-            language: sum(item.language == language for item in items)
-            for language in sorted({item.language for item in items})
-        },
+        "channels": dict(sorted(Counter(item.channel for item in items).items())),
+        "languages": dict(sorted(Counter(item.language for item in items).items())),
     }
 
 

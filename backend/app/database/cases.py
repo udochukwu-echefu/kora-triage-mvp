@@ -55,7 +55,7 @@ class CaseRepository(SQLiteStore):
     def update_support_ticket_fields(
         self, case_id: str, updates: dict, tenant_id: str = "tenant-demo"
     ) -> None:
-        with self.connect() as connection:
+        with self.transaction() as connection:
             row = connection.execute(
                 "SELECT triage_json FROM support_ticket WHERE case_id = ? AND tenant_id = ?",
                 (case_id, tenant_id),
@@ -64,10 +64,7 @@ class CaseRepository(SQLiteStore):
                 return
             triage = json.loads(row["triage_json"])
             triage.update(updates)
-            connection.execute(
-                "UPDATE support_ticket SET triage_json = ? WHERE case_id = ? AND tenant_id = ?",
-                (json.dumps(triage), case_id, tenant_id),
-            )
+            self.update_support_ticket_triage(case_id, triage, tenant_id)
 
     def update_support_ticket_message(
         self,
@@ -152,14 +149,14 @@ class CaseRepository(SQLiteStore):
         # BEGIN IMMEDIATE serializes allocation so simultaneous webhooks cannot
         # claim the same human-readable case number. The sequence is global, so
         # case numbers are also unique across tenants.
-        with self.connect() as connection:
-            if not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
+        with self.transaction() as connection:
             sequence = connection.execute(
                 "SELECT next_value FROM case_sequence WHERE name = 'support_case'"
             ).fetchone()
+            # KOR-2401 through KOR-2418 belong to the demo, even if enabled later.
+            first_live_id = 2419
             if sequence:
-                value = int(sequence["next_value"])
+                value = max(int(sequence["next_value"]), first_live_id)
                 connection.execute(
                     "UPDATE case_sequence SET next_value = ? WHERE name = 'support_case'",
                     (value + 1,),
@@ -173,7 +170,7 @@ class CaseRepository(SQLiteStore):
                     for row in rows
                     if row["case_id"].replace("KOR-", "").isdigit()
                 ]
-                value = max(numbers, default=2400) + 1
+                value = max(first_live_id, max(numbers, default=0) + 1)
                 connection.execute(
                     "INSERT INTO case_sequence (name, next_value) VALUES ('support_case', ?)",
                     (value + 1,),
@@ -245,9 +242,7 @@ class CaseRepository(SQLiteStore):
         expected_assignee: str | None = None,
     ) -> dict:
         now = utc_now().isoformat()
-        with self.connect() as connection:
-            if not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
+        with self.transaction() as connection:
             row = connection.execute(
                 "SELECT assigned_to FROM case_lifecycle "
                 "WHERE case_id = ? AND tenant_id = ?",

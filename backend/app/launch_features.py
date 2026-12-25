@@ -87,24 +87,21 @@ def relevant_policies(
     ]
 
 
-def proof_report(rows: list[dict], auto_threshold: int = 95) -> dict:
+def proof_report(rows: list[dict]) -> dict:
     completed = [row for row in rows if not row.get("error")]
     labelled = [row for row in completed if row.get("expected")]
     correct = 0
     label_total = 0
     accuracy_by_label = {}
-    for row in labelled:
-        expected = row["expected"]
-        for key in ("intent", "urgency", "route"):
-            if expected.get(key):
-                label_total += 1
-                correct += int(row["predicted"].get(key) == expected[key])
     for key in ("intent", "urgency", "route"):
-        measured = [row for row in labelled if row["expected"].get(key)]
-        accuracy_by_label[key] = (
-            sum(row["predicted"].get(key) == row["expected"][key] for row in measured) / len(measured)
-            if measured else None
-        )
+        matches = [
+            row["predicted"].get(key) == row["expected"][key]
+            for row in labelled if row["expected"].get(key)
+        ]
+        hits = sum(matches)
+        correct += hits
+        label_total += len(matches)
+        accuracy_by_label[key] = hits / len(matches) if matches else None
     auto = [
         row for row in completed
         if row["predicted"].get("automation_eligible") is True
@@ -196,9 +193,13 @@ class PaystackVerifier:
             payload = response.json()
         except json.JSONDecodeError as error:
             raise RuntimeError("Paystack returned an invalid response.") from error
+        if not isinstance(payload, dict):
+            raise RuntimeError("Paystack returned an invalid response.")
         if response.status_code >= 400 or not payload.get("status"):
             raise RuntimeError(payload.get("message") or "Paystack verification failed.")
-        data = payload.get("data") or {}
+        data = payload.get("data")
+        if not isinstance(data, dict) or not data:
+            raise RuntimeError("Paystack returned an invalid response.")
         return {
             "provider": "Paystack",
             "reference": data.get("reference") or safe_reference,

@@ -166,16 +166,6 @@ def test_late_sent_receipt_does_not_undo_delivered_status(database):
     assert database.lifecycle(case["case_id"])["state"] == "delivered"
 
 
-def test_thread_reference_does_not_merge_different_customers(database):
-    first = ingest(database)
-    other = ingest(database, event="other", sender="other@example.com")
-    assert other["case_id"] != first["case_id"]
-    reply = ingest(database, event="reply")
-    assert reply["case_id"] == first["case_id"]
-    assert len(database.conversation(first["case_id"])) == 2
-    assert len(database.conversation(other["case_id"])) == 1
-
-
 @pytest.mark.parametrize("reference", ["shared-thread", "first"])
 @pytest.mark.parametrize("scope", [
     {"sender": "other@example.com"},
@@ -191,6 +181,8 @@ def test_thread_and_message_reference_enforce_customer_channel_and_provider(
     # Case-insensitive contact normalization still allows legitimate replies.
     reply = ingest(database, event="reply", sender="CUSTOMER@example.com", thread=reference)
     assert reply["case_id"] == first["case_id"]
+    assert len(database.conversation(first["case_id"])) == 2
+    assert len(database.conversation(other["case_id"])) == 1
 
 
 @pytest.mark.parametrize("newer_direction", ["inbound", "outbound"])

@@ -3,7 +3,6 @@ import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "../../lib/utils";
 
 export const Select = SelectPrimitive.Root;
-export const SelectGroup = SelectPrimitive.Group;
 export const SelectValue = SelectPrimitive.Value;
 
 export function SelectTrigger({ className, children, ...props }) {
@@ -47,10 +46,6 @@ export function SelectContent({ className, children, position = "popper", sideOf
   );
 }
 
-export function SelectLabel({ className, ...props }) {
-  return <SelectPrimitive.Label className={cn("px-2.5 py-2 text-xs font-bold uppercase tracking-[0.07em] text-ink-faint", className)} {...props} />;
-}
-
 export function SelectItem({ className, children, ...props }) {
   return (
     <SelectPrimitive.Item
@@ -68,8 +63,4 @@ export function SelectItem({ className, children, ...props }) {
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
     </SelectPrimitive.Item>
   );
-}
-
-export function SelectSeparator({ className, ...props }) {
-  return <SelectPrimitive.Separator className={cn("my-1 h-px bg-line", className)} {...props} />;
 }

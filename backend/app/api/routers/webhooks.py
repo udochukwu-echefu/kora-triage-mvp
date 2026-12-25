@@ -246,6 +246,14 @@ def verify_whatsapp(
     raise HTTPException(status_code=403, detail="WhatsApp webhook verification failed.")
 
 
+def _objects(items: object):
+    """Ignore malformed siblings without discarding the rest of a webhook batch."""
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict):
+                yield item
+
+
 @router.post("/api/webhooks/whatsapp", status_code=202)
 async def whatsapp_inbound(
     request: Request,
@@ -264,18 +272,25 @@ async def whatsapp_inbound(
     errors: list[dict] = []
     # Each message is processed on its own: one malformed item must not make
     # Meta retry (and re-deliver) the whole batch.
-    for entry in payload.get("entry") or []:
-        for change in (entry or {}).get("changes") or []:
-            value = (change or {}).get("value") or {}
-            phone_number_id = str((value.get("metadata") or {}).get("phone_number_id") or "")
+    for entry in _objects(payload.get("entry")):
+        for change in _objects(entry.get("changes")):
+            value = change.get("value")
+            if not isinstance(value, dict):
+                continue
+            metadata = value.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                continue
+            phone_number_id = str(metadata.get("phone_number_id") or "")
             tenant_id = deps.settings.whatsapp_tenants.get(phone_number_id.lower(), deps.settings.default_tenant_id)
-            contacts = value.get("contacts") or []
-            name = (
-                (contacts[0].get("profile") or {}).get("name") if contacts and isinstance(contacts[0], dict) else None
-            ) or "WhatsApp customer"
-            for status in value.get("statuses") or []:
-                provider_message_id = str(status.get("id") or "")
-                status_value = str(status.get("status") or "sent").lower()
+            contact = next(_objects(value.get("contacts")), {})
+            profile = contact.get("profile")
+            name = profile.get("name") if isinstance(profile, dict) else None
+            for status in _objects(value.get("statuses")):
+                provider_message_id = status.get("id")
+                status_value = status.get("status")
+                if not isinstance(provider_message_id, str) or not isinstance(status_value, str):
+                    continue
+                status_value = status_value.lower()
                 if not provider_message_id or status_value not in {"sent", "delivered", "read", "failed"}:
                     continue
                 try:
@@ -294,11 +309,14 @@ async def whatsapp_inbound(
                 except Exception as error:
                     logger.exception("WhatsApp status %s failed", provider_message_id)
                     errors.append({"id": provider_message_id, "error": type(error).__name__})
-            for message in value.get("messages") or []:
-                provider_message_id = str(message.get("id") or "")
-                sender = str(message.get("from") or "")
-                body = str((message.get("text") or {}).get("body") or "").strip()
-                if message.get("type") != "text" or not body or not sender or not provider_message_id:
+            for message in _objects(value.get("messages")):
+                text = message.get("text")
+                if message.get("type") != "text" or not isinstance(text, dict):
+                    continue
+                provider_message_id = message.get("id")
+                sender = message.get("from")
+                body = text.get("body")
+                if not all(isinstance(field, str) and field.strip() for field in (provider_message_id, sender, body)):
                     continue
                 try:
                     results.append(

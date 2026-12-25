@@ -12,8 +12,8 @@ function Wordmark() {
   return <span className="kl-wordmark"><span className="kl-mark" aria-hidden="true">k<span>.</span></span>kora<span className="kl-wordmark-dot">.</span></span>;
 }
 
-function PrimaryLink({ children = "Open workspace", className = "" }) {
-  return <a className={`kl-button kl-button-primary ${className}`} href="/app">{children}<ArrowUpRight size={18} aria-hidden="true" /></a>;
+function PrimaryLink() {
+  return <a className="kl-button kl-button-primary" href="/app">Open workspace<ArrowUpRight size={18} aria-hidden="true" /></a>;
 }
 
 function HeroConversation() {
